@@ -1,10 +1,41 @@
+import { NgClass } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormControl, FormGroup, NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
+import {
+  FormControl,
+  FormGroup,
+  NonNullableFormBuilder,
+  ReactiveFormsModule,
+  Validators,
+} from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
-import { catchError, distinctUntilChanged, filter, finalize, map, of, switchMap, tap } from 'rxjs';
+import {
+  catchError,
+  distinctUntilChanged,
+  filter,
+  finalize,
+  map,
+  of,
+  startWith,
+  switchMap,
+  tap,
+} from 'rxjs';
 import { InvoiceApiService, InvoiceResultResponse } from '../../../services/invoice-api.service';
+import {
+  buildPreparedReviewPayload,
+  computeChangedFields,
+  dueDateNotBeforeInvoiceDateValidator,
+  normalizeAmountForInput,
+  normalizeDateForDateInput,
+  optionalCurrencyCodeValidator,
+  optionalNonNegativeAmountValidator,
+  type InvoiceReviewFormValue,
+  type PreparedReviewPayload,
+  requiredNonNegativeAmountValidator,
+} from './invoice-review-page.form-helpers';
+
+export type { InvoiceReviewFormValue, PreparedReviewPayload } from './invoice-review-page.form-helpers';
 
 type BaseFieldKey =
   | 'invoiceNumber'
@@ -30,7 +61,7 @@ const BASE_FIELDS: BaseFieldKey[] = [
 @Component({
   selector: 'app-invoice-review-page',
   standalone: true,
-  imports: [ReactiveFormsModule],
+  imports: [NgClass, ReactiveFormsModule],
   templateUrl: './invoice-review-page.component.html',
   styleUrl: './invoice-review-page.component.css',
 })
@@ -39,24 +70,42 @@ export class InvoiceReviewPageComponent {
   private readonly fb = inject(NonNullableFormBuilder);
   private readonly invoiceApi = inject(InvoiceApiService);
 
+  /** Base field order for template iteration. */
+  protected readonly baseFieldKeys = BASE_FIELDS;
+
   protected readonly invoiceId = signal<string | null>(null);
   protected readonly loading = signal(true);
   protected readonly loadError = signal<string | null>(null);
   protected readonly result = signal<InvoiceResultResponse | null>(null);
   protected readonly dynamicFieldKeys = signal<string[]>([]);
 
-  protected readonly form = this.fb.group({
-    invoiceNumber: this.fb.control(''),
-    vendorName: this.fb.control(''),
-    invoiceDate: this.fb.control(''),
-    dueDate: this.fb.control(''),
-    subtotal: this.fb.control(''),
-    taxAmount: this.fb.control(''),
-    totalAmount: this.fb.control(''),
-    currency: this.fb.control(''),
-  });
+  protected readonly isSubmitting = signal(false);
+  protected readonly lastPreparedPayload = signal<PreparedReviewPayload | null>(null);
+
+  /** Immutable snapshot of merged normalized values after API load (for T27 diff). */
+  protected readonly originalMergedSnapshot = signal<Readonly<Record<string, string>> | null>(null);
+  protected readonly changedFieldsMap = signal<Record<string, { from: string; to: string }>>({});
+  protected readonly changedFieldCount = signal(0);
+
+  protected readonly form = this.fb.group(
+    {
+      invoiceNumber: this.fb.control('', { validators: [Validators.required] }),
+      vendorName: this.fb.control('', { validators: [Validators.required] }),
+      invoiceDate: this.fb.control('', { validators: [Validators.required] }),
+      dueDate: this.fb.control(''),
+      subtotal: this.fb.control('', { validators: [optionalNonNegativeAmountValidator()] }),
+      taxAmount: this.fb.control('', { validators: [optionalNonNegativeAmountValidator()] }),
+      totalAmount: this.fb.control('', { validators: [requiredNonNegativeAmountValidator()] }),
+      currency: this.fb.control('', { validators: [optionalCurrencyCodeValidator()] }),
+    },
+    { validators: [dueDateNotBeforeInvoiceDateValidator()] },
+  );
 
   constructor() {
+    this.form.valueChanges
+      .pipe(startWith(null), takeUntilDestroyed())
+      .subscribe(() => this.refreshChangeTracking());
+
     const paramRoute = this.route.parent ?? this.route;
     paramRoute.paramMap
       .pipe(
@@ -66,6 +115,7 @@ export class InvoiceReviewPageComponent {
         tap((rawId) => {
           this.result.set(null);
           this.loadError.set(null);
+          this.lastPreparedPayload.set(null);
           if (!rawId) {
             this.loading.set(false);
             this.invoiceId.set(null);
@@ -97,13 +147,41 @@ export class InvoiceReviewPageComponent {
         this.ensureDynamicControls(merged);
         this.form.patchValue(this.toPatchValue(merged), { emitEvent: false });
         for (const key of this.dynamicFieldKeys()) {
-          this.form.get(key)?.setValue(String(merged[key] ?? ''), { emitEvent: false });
+          const raw = merged[key];
+          const str =
+            raw === null || raw === undefined
+              ? ''
+              : typeof raw === 'number'
+                ? String(raw)
+                : String(raw);
+          this.form.get(key)?.setValue(str, { emitEvent: false });
         }
+        this.form.updateValueAndValidity({ emitEvent: false });
+        const snapshot = { ...(this.form.getRawValue() as Record<string, string>) };
+        this.originalMergedSnapshot.set(snapshot);
+        this.refreshChangeTracking();
+        this.form.markAsPristine();
+        this.form.markAsUntouched();
       });
   }
 
-  protected saveDraft(): void {
+  protected onSubmit(): void {
     this.form.markAllAsTouched();
+    if (this.form.invalid) {
+      return;
+    }
+    const id = this.invoiceId();
+    if (!id) {
+      return;
+    }
+    this.isSubmitting.set(true);
+    try {
+      const raw = this.form.getRawValue() as InvoiceReviewFormValue;
+      const payload = buildPreparedReviewPayload(id, raw, this.originalMergedSnapshot());
+      this.lastPreparedPayload.set(payload);
+    } finally {
+      this.isSubmitting.set(false);
+    }
   }
 
   protected fieldLabel(field: string): string {
@@ -133,15 +211,75 @@ export class InvoiceReviewPageComponent {
     if (Number.isNaN(n)) {
       return null;
     }
-    // API may send 0–1 (e.g. 0.95) or 0–100 (e.g. 95)
     if (n > 0 && n <= 1) {
       return Math.round(n * 100);
     }
     return Math.round(n);
   }
 
+  protected showBaseFieldError(key: BaseFieldKey): boolean {
+    const c = this.form.get(key);
+    if (!c) {
+      return false;
+    }
+    return c.invalid && (c.dirty || c.touched);
+  }
+
+  protected baseFieldErrorMessage(key: BaseFieldKey): string {
+    const c = this.form.get(key);
+    if (!c?.errors) {
+      return '';
+    }
+    const e = c.errors;
+    if (e['required']) {
+      return 'This field is required.';
+    }
+    if (e['numeric']) {
+      return 'Enter a valid number.';
+    }
+    if (e['min']) {
+      return 'Must be zero or greater.';
+    }
+    if (e['currencyFormat']) {
+      return 'Use a 3-letter currency code (e.g. USD).';
+    }
+    return 'Invalid value.';
+  }
+
+  protected showDueBeforeInvoiceError(): boolean {
+    if (!this.form.hasError('dueBeforeInvoice')) {
+      return false;
+    }
+    const due = this.form.get('dueDate');
+    const inv = this.form.get('invoiceDate');
+    return Boolean(due?.touched || inv?.touched || this.form.touched);
+  }
+
+  protected baseInputClasses(key: BaseFieldKey): string {
+    const base =
+      'mt-1 w-full rounded-md border px-3 py-2 text-slate-900 shadow-sm dark:bg-slate-950 dark:text-white';
+    const crossDate =
+      this.showDueBeforeInvoiceError() && (key === 'dueDate' || key === 'invoiceDate');
+    const invalid = this.showBaseFieldError(key) || crossDate;
+    return invalid
+      ? `${base} border-red-500 focus:border-red-500 focus:ring-red-500 dark:border-red-500`
+      : `${base} border-slate-300 dark:border-slate-600`;
+  }
+
+  private refreshChangeTracking(): void {
+    const orig = this.originalMergedSnapshot();
+    if (!orig) {
+      this.changedFieldsMap.set({});
+      this.changedFieldCount.set(0);
+      return;
+    }
+    const cur = this.form.getRawValue() as Record<string, string>;
+    const ch = computeChangedFields(orig, cur);
+    this.changedFieldsMap.set(ch);
+    this.changedFieldCount.set(Object.keys(ch).length);
+  }
+
   private resetFormState(): void {
-    const dynamicForm = this.form as unknown as FormGroup<Record<string, FormControl<string>>>;
     const forRemoval = this.form as unknown as FormGroup;
     for (const key of this.dynamicFieldKeys()) {
       if (forRemoval.contains(key)) {
@@ -149,6 +287,10 @@ export class InvoiceReviewPageComponent {
       }
     }
     this.dynamicFieldKeys.set([]);
+    this.originalMergedSnapshot.set(null);
+    this.lastPreparedPayload.set(null);
+    this.changedFieldsMap.set({});
+    this.changedFieldCount.set(0);
     this.form.reset(
       {
         invoiceNumber: '',
@@ -214,14 +356,17 @@ export class InvoiceReviewPageComponent {
 
   private toPatchValue(merged: Record<string, unknown>): Record<BaseFieldKey, string> {
     return {
-      invoiceNumber: String(merged['invoiceNumber'] ?? ''),
-      vendorName: String(merged['vendorName'] ?? ''),
-      invoiceDate: String(merged['invoiceDate'] ?? ''),
-      dueDate: String(merged['dueDate'] ?? ''),
-      subtotal: String(merged['subtotal'] ?? ''),
-      taxAmount: String(merged['taxAmount'] ?? ''),
-      totalAmount: String(merged['totalAmount'] ?? ''),
-      currency: String(merged['currency'] ?? ''),
+      invoiceNumber: merged['invoiceNumber'] == null ? '' : String(merged['invoiceNumber']),
+      vendorName: merged['vendorName'] == null ? '' : String(merged['vendorName']),
+      invoiceDate: normalizeDateForDateInput(merged['invoiceDate']),
+      dueDate: normalizeDateForDateInput(merged['dueDate']),
+      subtotal: normalizeAmountForInput(merged['subtotal']),
+      taxAmount: normalizeAmountForInput(merged['taxAmount']),
+      totalAmount: normalizeAmountForInput(merged['totalAmount']),
+      currency:
+        merged['currency'] == null || merged['currency'] === ''
+          ? ''
+          : String(merged['currency']).trim().toUpperCase(),
     };
   }
 
