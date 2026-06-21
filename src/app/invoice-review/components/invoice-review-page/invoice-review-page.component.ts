@@ -35,7 +35,10 @@ import {
   requiredNonNegativeAmountValidator,
 } from './invoice-review-page.form-helpers';
 
-export type { InvoiceReviewFormValue, PreparedReviewPayload } from './invoice-review-page.form-helpers';
+export type {
+  InvoiceReviewFormValue,
+  PreparedReviewPayload,
+} from './invoice-review-page.form-helpers';
 
 type BaseFieldKey =
   | 'invoiceNumber'
@@ -344,7 +347,9 @@ export class InvoiceReviewPageComponent {
   }
 
   private ensureDynamicControls(merged: Record<string, unknown>): void {
-    const dynamicKeys = Object.keys(merged).filter((key) => !BASE_FIELDS.includes(key as BaseFieldKey));
+    const dynamicKeys = Object.keys(merged).filter(
+      (key) => !BASE_FIELDS.includes(key as BaseFieldKey),
+    );
     this.dynamicFieldKeys.set(dynamicKeys);
     const dynamicForm = this.form as unknown as FormGroup<Record<string, FormControl<string>>>;
     for (const key of dynamicKeys) {

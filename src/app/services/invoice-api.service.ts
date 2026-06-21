@@ -96,6 +96,7 @@ export class InvoiceApiService {
   uploadInvoice(file: File): Observable<InvoiceUploadResult> {
     const body = new FormData();
     body.append('file', file);
+    body.append('uploadedBy', '1');
     return this.http
       .post<unknown>(this.endpoint('/upload'), body)
       .pipe(map((raw) => this.normalizeUpload(raw)));
