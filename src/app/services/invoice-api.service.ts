@@ -52,6 +52,18 @@ export interface InvoiceResultResponse {
   readonly isReviewed: boolean;
 }
 
+export interface ReviewInvoicePayload {
+  invoiceNumber: string;
+  vendorName: string;
+  invoiceDate: string;
+  dueDate: string;
+  subtotal: number;
+  taxAmount: number;
+  totalAmount: number;
+  currency: string;
+  reviewedBy: number;
+}
+
 function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
@@ -100,6 +112,11 @@ export class InvoiceApiService {
     return this.http
       .post<unknown>(this.endpoint('/upload'), body)
       .pipe(map((raw) => this.normalizeUpload(raw)));
+  }
+
+  // add this method inside InvoiceApiService
+  reviewInvoice(id: string, payload: ReviewInvoicePayload): Observable<unknown> {
+    return this.http.put(this.endpoint(`/${encodeURIComponent(id)}/review`), payload);
   }
 
   getInvoice(id: string): Observable<Record<string, unknown>> {
@@ -158,10 +175,7 @@ export class InvoiceApiService {
 
   private normalizeInvoiceResult(raw: unknown): InvoiceResultResponse {
     const root = asRecord(raw);
-    const payload =
-      root['data'] !== undefined && typeof root['data'] === 'object' && !Array.isArray(root['data'])
-        ? asRecord(root['data'])
-        : root;
+    const payload = this.unwrapPayload(root);
 
     const fieldsRaw = payload['fields'];
     const fields: InvoiceExtractedFields =
@@ -212,6 +226,42 @@ export class InvoiceApiService {
       reviewedFieldsJson,
       isReviewed: Boolean(payload['isReviewed'] ?? payload['is_reviewed'] ?? false),
     };
+  }
+
+  private unwrapPayload(root: Record<string, unknown>): Record<string, unknown> {
+    const candidates: unknown[] = [root];
+
+    if (root['data'] !== undefined) {
+      candidates.push(root['data']);
+    }
+
+    const dataObj = root['data'];
+    if (dataObj && typeof dataObj === 'object' && !Array.isArray(dataObj)) {
+      const data = asRecord(dataObj);
+      if (data['result'] !== undefined) {
+        candidates.push(data['result']);
+      }
+      if (data['data'] !== undefined) {
+        candidates.push(data['data']);
+      }
+    }
+
+    for (const candidate of candidates) {
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        const obj = asRecord(candidate);
+        if (
+          obj['fields'] !== undefined ||
+          obj['invoiceId'] !== undefined ||
+          obj['invoice_id'] !== undefined ||
+          obj['rawText'] !== undefined ||
+          obj['status'] !== undefined
+        ) {
+          return obj;
+        }
+      }
+    }
+
+    return root;
   }
 
   private extractRows(body: unknown): unknown[] {

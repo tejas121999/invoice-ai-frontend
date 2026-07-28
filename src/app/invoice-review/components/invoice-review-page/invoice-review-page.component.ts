@@ -9,7 +9,7 @@ import {
   ReactiveFormsModule,
   Validators,
 } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import {
   catchError,
   distinctUntilChanged,
@@ -21,7 +21,11 @@ import {
   switchMap,
   tap,
 } from 'rxjs';
-import { InvoiceApiService, InvoiceResultResponse } from '../../../services/invoice-api.service';
+import {
+  InvoiceApiService,
+  InvoiceResultResponse,
+  type ReviewInvoicePayload,
+} from '../../../services/invoice-api.service';
 import {
   buildPreparedReviewPayload,
   computeChangedFields,
@@ -72,6 +76,7 @@ export class InvoiceReviewPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly fb = inject(NonNullableFormBuilder);
   private readonly invoiceApi = inject(InvoiceApiService);
+  private readonly router = inject(Router);
 
   /** Base field order for template iteration. */
   protected readonly baseFieldKeys = BASE_FIELDS;
@@ -180,8 +185,52 @@ export class InvoiceReviewPageComponent {
     this.isSubmitting.set(true);
     try {
       const raw = this.form.getRawValue() as InvoiceReviewFormValue;
+
+      const apiPayload: ReviewInvoicePayload = {
+        invoiceNumber: raw.invoiceNumber.trim(),
+        vendorName: raw.vendorName.trim(),
+        invoiceDate: raw.invoiceDate,
+        dueDate: raw.dueDate,
+        subtotal: Number(raw.subtotal || 0),
+        taxAmount: Number(raw.taxAmount || 0),
+        totalAmount: Number(raw.totalAmount || 0),
+        currency: raw.currency.trim().toUpperCase(),
+        reviewedBy: 1, // replace with logged-in user id if you have one
+      };
+
       const payload = buildPreparedReviewPayload(id, raw, this.originalMergedSnapshot());
       this.lastPreparedPayload.set(payload);
+
+      this.isSubmitting.set(true);
+
+      this.invoiceApi
+        .reviewInvoice(id, apiPayload)
+        .pipe(
+          catchError((err: unknown) => {
+            this.loadError.set(this.errorMessage(err));
+            return of(null);
+          }),
+          finalize(() => this.isSubmitting.set(false)),
+        )
+        .subscribe({
+          next: (res) => {
+            this.loadError.set(null);
+            // optionally refresh the invoice result here
+            if (res === null) {
+              return;
+            }
+
+            void this.router.navigate(['/history'], {
+              queryParams: {
+                reviewStatus: 'success',
+                reviewMessage: 'Invoice review saved successfully.',
+              },
+            });
+          },
+          error: (err: unknown) => {
+            this.loadError.set(this.errorMessage(err));
+          },
+        });
     } finally {
       this.isSubmitting.set(false);
     }
@@ -321,7 +370,7 @@ export class InvoiceReviewPageComponent {
     reviewedFieldsJson: InvoiceResultResponse['reviewedFieldsJson'],
   ): Record<string, unknown> {
     const reviewed = this.parseReviewedFields(reviewedFieldsJson);
-    return { ...extractedFields, ...reviewed };
+    return { ...reviewed, ...extractedFields };
   }
 
   private parseReviewedFields(

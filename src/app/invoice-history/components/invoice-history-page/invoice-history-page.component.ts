@@ -2,7 +2,7 @@ import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import {
   catchError,
   debounceTime,
@@ -27,6 +27,7 @@ export class InvoiceHistoryPageComponent {
   private readonly invoiceApi = inject(InvoiceApiService);
   private readonly listRefresh = inject(InvoiceListRefreshService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly search$ = new Subject<string>();
 
   protected readonly rows = signal<InvoiceListItem[]>([]);
@@ -50,6 +51,19 @@ export class InvoiceHistoryPageComponent {
 
     this.listRefresh.onRefresh$.pipe(takeUntilDestroyed()).subscribe(() => {
       this.fetchList(this.query()).subscribe((list) => this.rows.set(list));
+    });
+
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
+      const status = params.get('reviewStatus');
+      const message = params.get('reviewMessage');
+
+      if (status === 'success' && message) {
+        this.actionBanner.set({ type: 'success', text: message });
+      } else if (status === 'error' && message) {
+        this.actionBanner.set({ type: 'error', text: message });
+      } else {
+        this.actionBanner.set(null);
+      }
     });
 
     this.fetchList(this.query()).subscribe((list) => this.rows.set(list));
