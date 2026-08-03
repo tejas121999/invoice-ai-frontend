@@ -10,6 +10,7 @@ import {
   Validators,
 } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
+import { ToastrService } from 'ngx-toastr';
 import {
   catchError,
   distinctUntilChanged,
@@ -38,6 +39,7 @@ import {
   type PreparedReviewPayload,
   requiredNonNegativeAmountValidator,
 } from './invoice-review-page.form-helpers';
+import { ErrorHandlingService } from '../../../core/services/error-handling.service';
 
 export type {
   InvoiceReviewFormValue,
@@ -77,6 +79,8 @@ export class InvoiceReviewPageComponent {
   private readonly fb = inject(NonNullableFormBuilder);
   private readonly invoiceApi = inject(InvoiceApiService);
   private readonly router = inject(Router);
+  private readonly errorHandling = inject(ErrorHandlingService);
+  private readonly toastr = inject(ToastrService);
 
   /** Base field order for template iteration. */
   protected readonly baseFieldKeys = BASE_FIELDS;
@@ -138,7 +142,9 @@ export class InvoiceReviewPageComponent {
           this.resetFormState();
           return this.invoiceApi.getInvoiceResult(rawId).pipe(
             catchError((err: unknown) => {
-              this.loadError.set(this.errorMessage(err));
+              const message = this.errorMessage(err);
+              this.loadError.set(message);
+              this.toastr.error(message, 'Review failed');
               return of(null);
             }),
             finalize(() => this.loading.set(false)),
@@ -207,7 +213,11 @@ export class InvoiceReviewPageComponent {
         .reviewInvoice(id, apiPayload)
         .pipe(
           catchError((err: unknown) => {
-            this.loadError.set(this.errorMessage(err));
+            const message = this.errorHandling.getErrorMessage(err, {
+              defaultMessage: 'Failed to save invoice review.',
+            });
+            this.loadError.set(message);
+            this.toastr.error(message, 'Review failed');
             return of(null);
           }),
           finalize(() => this.isSubmitting.set(false)),
@@ -228,7 +238,11 @@ export class InvoiceReviewPageComponent {
             });
           },
           error: (err: unknown) => {
-            this.loadError.set(this.errorMessage(err));
+            const message = this.errorHandling.getErrorMessage(err, {
+              defaultMessage: 'Failed to save invoice review.',
+            });
+            this.loadError.set(message);
+            this.toastr.error(message, 'Review failed');
           },
         });
     } finally {
@@ -425,15 +439,10 @@ export class InvoiceReviewPageComponent {
   }
 
   private errorMessage(err: unknown): string {
-    if (err instanceof HttpErrorResponse) {
-      if (err.status === 0) {
-        return 'Cannot reach the server. Check that the API is running.';
-      }
-      if (err.status === 404) {
-        return 'No extraction result was found for this invoice. It may not be processed yet—use Process on the History page, then open Review again.';
-      }
-      return `Failed to load invoice result (${err.status}).`;
-    }
-    return 'Failed to load invoice result.';
+    return this.errorHandling.getErrorMessage(err, {
+      defaultMessage: 'Failed to load invoice result.',
+      notFoundMessage:
+        'No extraction result was found for this invoice. It may not be processed yet—use Process on the History page, then open Review again.',
+    });
   }
 }

@@ -2,6 +2,8 @@ import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
 import { provideClientHydration, withEventReplay } from '@angular/platform-browser';
+import { provideToastr } from 'ngx-toastr';
+import { provideAnimations } from '@angular/platform-browser/animations';
 
 import { routes } from './app.routes';
 import { APP_CONFIG, defaultAppConfig } from './core/config/app-config';
@@ -18,5 +20,12 @@ export const appConfig: ApplicationConfig = {
     provideHttpClient(withInterceptors([apiPrefixInterceptor])),
     provideRouter(routes),
     provideClientHydration(withEventReplay()),
+    provideAnimations(),
+    provideToastr({
+      timeOut: 4000,
+      positionClass: 'toast-top-right',
+      preventDuplicates: true,
+      progressBar: true,
+    }),
   ],
 };

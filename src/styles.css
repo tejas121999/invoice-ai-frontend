@@ -1,6 +1,7 @@
 /* You can add global styles to this file, and also import other style files */
 
 @import 'tailwindcss';
+@import 'ngx-toastr/toastr';
 
 /* Light UI by default: ignore OS dark mode. `dark:` only applies under `.dark` (optional toggle later). */
 @custom-variant dark (&:where(.dark, .dark *));
