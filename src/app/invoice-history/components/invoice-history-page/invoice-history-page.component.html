@@ -74,6 +74,46 @@
     </div>
   </div>
 
+  <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+    <div class="text-sm text-slate-600 dark:text-slate-400">
+      Showing page {{ page() }} of {{ totalPages() }} · {{ totalItems() }} total invoices
+    </div>
+
+    <div class="flex items-center gap-2">
+      <select
+        class="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-950"
+        [ngModel]="limit()"
+        (ngModelChange)="onLimitChange($event)"
+      >
+        <option [value]="10">10</option>
+        <option [value]="25">25</option>
+        <option [value]="50">50</option>
+      </select>
+
+      <button
+        type="button"
+        class="rounded-md border border-slate-300 px-3 py-1 text-sm disabled:opacity-50"
+        [disabled]="page() === 1"
+        (click)="onPageChange(page() - 1)"
+      >
+        Previous
+      </button>
+
+      <span class="text-sm text-slate-600 dark:text-slate-400">
+        Page {{ page() }} / {{ totalPages() }}
+      </span>
+
+      <button
+        type="button"
+        class="rounded-md border border-slate-300 px-3 py-1 text-sm disabled:opacity-50"
+        [disabled]="page() >= totalPages()"
+        (click)="onPageChange(page() + 1)"
+      >
+        Next
+      </button>
+    </div>
+  </div>
+
   <div
     class="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900"
   >

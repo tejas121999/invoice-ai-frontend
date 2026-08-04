@@ -11,9 +11,10 @@ import {
   of,
   Subject,
   switchMap,
+  tap,
 } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { InvoiceApiService, InvoiceListItem } from '../../../services/invoice-api.service';
+import { InvoiceApiService, InvoiceListItem, InvoiceListResponse } from '../../../services/invoice-api.service';
 import { InvoiceListRefreshService } from '../../../services/invoice-list-refresh.service';
 
 @Component({
@@ -38,6 +39,10 @@ export class InvoiceHistoryPageComponent {
   protected readonly loadError = signal<string | null>(null);
   protected readonly processingId = signal<string | null>(null);
   protected readonly actionBanner = signal<{ type: 'success' | 'error'; text: string } | null>(null);
+  protected readonly page = signal(1);
+  protected readonly limit = signal(10);
+  protected readonly totalItems = signal(0);
+  protected readonly totalPages = signal(1);
 
   constructor() {
     this.search$
@@ -47,10 +52,10 @@ export class InvoiceHistoryPageComponent {
         switchMap((q) => this.fetchList(q)),
         takeUntilDestroyed(),
       )
-      .subscribe((list) => this.rows.set(list));
+      .subscribe((response) => this.applyListResponse(response));
 
     this.listRefresh.onRefresh$.pipe(takeUntilDestroyed()).subscribe(() => {
-      this.fetchList(this.query()).subscribe((list) => this.rows.set(list));
+      this.fetchList(this.query()).subscribe((response) => this.applyListResponse(response));
     });
 
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
@@ -66,16 +71,32 @@ export class InvoiceHistoryPageComponent {
       }
     });
 
-    this.fetchList(this.query()).subscribe((list) => this.rows.set(list));
+    this.fetchList(this.query()).subscribe((response) => this.applyListResponse(response));
   }
 
   protected onQueryInput(value: string): void {
     this.query.set(value);
+    this.page.set(1);
     this.search$.next(value);
   }
 
   protected applyFilters(): void {
-    this.fetchList(this.query()).subscribe((list) => this.rows.set(list));
+    this.page.set(1);
+    this.fetchList(this.query()).subscribe((response) => this.applyListResponse(response));
+  }
+
+  protected onPageChange(nextPage: number): void {
+    if (nextPage < 1 || nextPage > this.totalPages()) {
+      return;
+    }
+    this.page.set(nextPage);
+    this.fetchList(this.query()).subscribe((response) => this.applyListResponse(response));
+  }
+
+  protected onLimitChange(value: string): void {
+    this.limit.set(Number(value));
+    this.page.set(1);
+    this.fetchList(this.query()).subscribe((response) => this.applyListResponse(response));
   }
 
   protected uploadedAtDisplay(value: string): string | null {
@@ -130,7 +151,7 @@ export class InvoiceHistoryPageComponent {
             type: 'success',
             text: 'Invoice processing was started successfully.',
           });
-          this.fetchList(this.query()).subscribe((list) => this.rows.set(list));
+          this.fetchList(this.query()).subscribe((response) => this.applyListResponse(response));
         }
       });
   }
@@ -176,14 +197,31 @@ export class InvoiceHistoryPageComponent {
         q: q || undefined,
         from: this.from() || undefined,
         to: this.to() || undefined,
+        page: this.page(),
+        limit: this.limit(),
       })
       .pipe(
+        tap((response) => this.applyListResponse(response)),
         catchError((err: unknown) => {
           this.loadError.set(this.errorMessage(err));
-          return of([] as InvoiceListItem[]);
+          return of({
+            items: [] as InvoiceListItem[],
+            page: 1,
+            limit: this.limit(),
+            total: 0,
+            totalPages: 1,
+          } as InvoiceListResponse);
         }),
         finalize(() => this.loading.set(false)),
       );
+  }
+
+  private applyListResponse(response: InvoiceListResponse): void {
+    this.rows.set(response.items);
+    this.page.set(response.page);
+    this.limit.set(response.limit);
+    this.totalItems.set(response.total);
+    this.totalPages.set(response.totalPages);
   }
 
   private errorMessage(err: unknown): string {

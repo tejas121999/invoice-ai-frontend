@@ -26,6 +26,14 @@ export interface InvoiceListItem {
   readonly uploadedAt: string;
 }
 
+export interface InvoiceListResponse {
+  readonly items: InvoiceListItem[];
+  readonly page: number;
+  readonly limit: number;
+  readonly total: number;
+  readonly totalPages: number;
+}
+
 export interface InvoiceExtractedFields {
   readonly invoiceNumber?: string;
   readonly vendorName?: string;
@@ -126,7 +134,13 @@ export class InvoiceApiService {
   /**
    * GET /invoices — supports wrapped payloads `{ data: [] }` / `{ invoices: [] }` and snake_case fields.
    */
-  getInvoices(filters?: { q?: string; from?: string; to?: string }): Observable<InvoiceListItem[]> {
+  getInvoices(filters?: {
+    q?: string;
+    from?: string;
+    to?: string;
+    page?: number;
+    limit?: number;
+  }): Observable<InvoiceListResponse> {
     let params = new HttpParams();
     if (filters?.q) {
       params = params.set('q', filters.q);
@@ -137,11 +151,14 @@ export class InvoiceApiService {
     if (filters?.to) {
       params = params.set('to', filters.to);
     }
-    const options = params.keys().length ? { params } : {};
-    return this.http.get<unknown>(this.endpoint(''), options).pipe(
-      map((body) => this.extractRows(body)),
-      map((rows) => rows.map((r) => this.normalizeListItem(asRecord(r)))),
-      map((rows) => this.applyClientFilters(rows, filters)),
+
+    const page = filters?.page ?? 1;
+    const limit = filters?.limit ?? 10;
+    params = params.set('page', String(page));
+    params = params.set('limit', String(limit));
+
+    return this.http.get<unknown>(this.endpoint(''), { params }).pipe(
+      map((body) => this.normalizePaginatedResponse(body, page, limit, filters)),
     );
   }
 
@@ -304,6 +321,52 @@ export class InvoiceApiService {
       processingStatus: pickStr(raw, 'processingStatus', 'processing_status') || '—',
       uploadedAt: pickStr(raw, 'uploadedAt', 'uploaded_at', 'createdAt', 'created_at') || '—',
     };
+  }
+
+  private normalizePaginatedResponse(
+    body: unknown,
+    fallbackPage: number,
+    fallbackLimit: number,
+    filters?: { q?: string; from?: string; to?: string; page?: number; limit?: number },
+  ): InvoiceListResponse {
+    const root = asRecord(body);
+    const payload = this.unwrapPayload(root);
+
+    let rows = this.extractRows(payload).map((r) => this.normalizeListItem(asRecord(r)));
+    const page = pickNum(payload, 'page', 'currentPage', 'current_page') || fallbackPage;
+    const limit = pickNum(payload, 'limit', 'perPage', 'per_page') || fallbackLimit;
+
+    if (!this.hasPaginationMetadata(payload)) {
+      rows = this.applyClientFilters(rows, filters);
+    }
+
+    const total = pickNum(payload, 'total', 'totalItems', 'total_items') || rows.length;
+    const totalPages =
+      pickNum(payload, 'totalPages', 'total_pages') || Math.max(1, Math.ceil(total / limit));
+
+    return {
+      items: rows,
+      page,
+      limit,
+      total,
+      totalPages,
+    };
+  }
+
+  private hasPaginationMetadata(payload: Record<string, unknown>): boolean {
+    return [
+      'page',
+      'currentPage',
+      'current_page',
+      'limit',
+      'perPage',
+      'per_page',
+      'total',
+      'totalItems',
+      'total_items',
+      'totalPages',
+      'total_pages',
+    ].some((key) => payload[key] !== undefined);
   }
 
   private applyClientFilters(
