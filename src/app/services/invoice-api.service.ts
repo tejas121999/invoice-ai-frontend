@@ -34,6 +34,15 @@ export interface InvoiceListResponse {
   readonly totalPages: number;
 }
 
+export interface InvoiceSummaryResponse {
+  readonly totalInvoices: number;
+  readonly uploaded: number;
+  readonly processing: number;
+  readonly processed: number;
+  readonly reviewed: number;
+  readonly failed: number;
+}
+
 export interface InvoiceExtractedFields {
   readonly invoiceNumber?: string;
   readonly vendorName?: string;
@@ -162,6 +171,12 @@ export class InvoiceApiService {
     );
   }
 
+  getInvoiceSummary(): Observable<InvoiceSummaryResponse> {
+    return this.http.get<unknown>(this.endpoint('/metrics/summary')).pipe(
+      map((raw) => this.normalizeSummary(raw)),
+    );
+  }
+
   getInvoiceResult(id: string): Observable<InvoiceResultResponse> {
     return this.http
       .get<unknown>(this.endpoint(`/${encodeURIComponent(id)}/result`))
@@ -187,6 +202,22 @@ export class InvoiceApiService {
       uploadStatus: pickStr(o, 'uploadStatus', 'upload_status') || 'unknown',
       processingStatus: pickStr(o, 'processingStatus', 'processing_status') || 'unknown',
       uploadedAt: pickStr(o, 'uploadedAt', 'uploaded_at', 'createdAt', 'created_at'),
+    };
+  }
+
+  private normalizeSummary(raw: unknown): InvoiceSummaryResponse {
+    const root = asRecord(raw);
+    const payload = this.unwrapPayload(root);
+    const data = payload['data'];
+    const source = data && typeof data === 'object' && !Array.isArray(data) ? asRecord(data) : payload;
+
+    return {
+      totalInvoices: pickNum(source, 'totalInvoices', 'total_invoices', 'total'),
+      uploaded: pickNum(source, 'uploaded', 'uploadedCount', 'uploaded_count'),
+      processing: pickNum(source, 'processing', 'processingCount', 'processing_count'),
+      processed: pickNum(source, 'processed', 'processedCount', 'processed_count'),
+      reviewed: pickNum(source, 'reviewed', 'reviewedCount', 'reviewed_count'),
+      failed: pickNum(source, 'failed', 'failedCount', 'failed_count'),
     };
   }
 
