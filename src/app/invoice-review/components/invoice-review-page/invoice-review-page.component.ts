@@ -40,6 +40,7 @@ import {
   requiredNonNegativeAmountValidator,
 } from './invoice-review-page.form-helpers';
 import { ErrorHandlingService } from '../../../core/services/error-handling.service';
+import { InvoicePaymentsComponent } from '../invoice-payments/invoice-payments.component';
 
 export type {
   InvoiceReviewFormValue,
@@ -70,7 +71,7 @@ const BASE_FIELDS: BaseFieldKey[] = [
 @Component({
   selector: 'app-invoice-review-page',
   standalone: true,
-  imports: [NgClass, ReactiveFormsModule],
+  imports: [NgClass, ReactiveFormsModule, InvoicePaymentsComponent],
   templateUrl: './invoice-review-page.component.html',
   styleUrl: './invoice-review-page.component.css',
 })
@@ -86,6 +87,7 @@ export class InvoiceReviewPageComponent {
   protected readonly baseFieldKeys = BASE_FIELDS;
 
   protected readonly invoiceId = signal<string | null>(null);
+  protected readonly invoiceCurrency = signal<string | null>(null);
   protected readonly loading = signal(true);
   protected readonly loadError = signal<string | null>(null);
   protected readonly result = signal<InvoiceResultResponse | null>(null);
@@ -126,6 +128,7 @@ export class InvoiceReviewPageComponent {
         distinctUntilChanged(),
         tap((rawId) => {
           this.result.set(null);
+          this.invoiceCurrency.set(null);
           this.loadError.set(null);
           this.lastPreparedPayload.set(null);
           if (!rawId) {
@@ -158,6 +161,10 @@ export class InvoiceReviewPageComponent {
         this.result.set(res);
         const fieldsRecord = this.fieldsAsRecord(res.fields);
         const merged = this.mergeFields(fieldsRecord, res.reviewedFieldsJson);
+        const currency = merged['currency'];
+        this.invoiceCurrency.set(
+          typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase() : null,
+        );
         this.ensureDynamicControls(merged);
         this.form.patchValue(this.toPatchValue(merged), { emitEvent: false });
         for (const key of this.dynamicFieldKeys()) {
