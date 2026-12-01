@@ -1,23 +1,34 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, map } from 'rxjs';
+import { Observable } from 'rxjs';
 import { APP_CONFIG } from '../core/config/app-config';
 
-export type PaymentStatus = 'pending' | 'successful' | 'failed';
+export type DecimalValue = string | number;
 
-export interface Payment {
+export interface RecordedPayment {
   readonly id: number;
   readonly invoiceId: number;
-  readonly amount: string;
+  readonly amount: DecimalValue;
   readonly currency: string;
-  readonly status: PaymentStatus;
-  readonly idempotencyKey: string;
+  readonly paymentDate: string | null;
   readonly paymentReference: string | null;
-  readonly failureReason: string | null;
   readonly createdBy: number;
-  readonly attemptedAt: string;
-  readonly statusUpdatedAt: string;
-  readonly successfulAt: string | null;
+  readonly voidedAt: string | null;
+  readonly voidedBy: number | null;
+  readonly voidReason: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface Payment extends RecordedPayment {
+  readonly idempotencyKey: string;
+}
+
+export interface PaymentAllocation {
+  readonly id: number;
+  readonly paymentId: number;
+  readonly invoiceId: number;
+  readonly allocatedAmount: DecimalValue;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -25,121 +36,84 @@ export interface Payment {
 export interface CreatePaymentPayload {
   readonly amount: string;
   readonly currency: string;
+  readonly payment_date: string;
   readonly idempotency_key: string;
   readonly payment_reference?: string;
+  readonly confirm_overpayment: boolean;
 }
 
-export interface UpdatePaymentStatusPayload {
-  readonly status: 'successful' | 'failed';
-  readonly payment_reference?: string | null;
-  readonly failure_reason?: string | null;
+export interface DuplicateWarning {
+  readonly payment_id: number;
+  readonly reason: 'EXACT_PAYMENT_REFERENCE' | 'EXACT_AMOUNT_CURRENCY_DATE';
+  readonly message: string;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
+export interface PaymentOperationSummary {
+  readonly invoice_total: DecimalValue;
+  readonly existing_active_paid_amount: DecimalValue;
+  readonly proposed_payment_amount: DecimalValue;
+  readonly projected_total_paid_amount: DecimalValue;
+  readonly projected_overpaid_amount: DecimalValue;
 }
 
-function unwrapPayment(value: unknown): Record<string, unknown> {
-  const root = asRecord(value);
-  if (!root) {
-    throw new Error('Invalid payment response.');
-  }
-  const data = asRecord(root['data']);
-  const payment = asRecord(root['payment']);
-  const dataPayment = data ? asRecord(data['payment']) : null;
-  return dataPayment ?? payment ?? data ?? root;
+export interface OverpaymentWarning extends PaymentOperationSummary {
+  readonly code: 'OVERPAYMENT_CONFIRMATION_REQUIRED';
+  readonly message: string;
 }
 
-function field(record: Record<string, unknown>, ...keys: string[]): unknown {
-  for (const key of keys) {
-    if (record[key] !== undefined) {
-      return record[key];
-    }
-  }
-  return undefined;
+export interface OverpaymentDetail extends OverpaymentWarning {
+  readonly duplicate_warnings: DuplicateWarning[];
 }
 
-function requiredInteger(value: unknown, name: string): number {
-  if (typeof value === 'number' && Number.isInteger(value)) {
-    return value;
-  }
-  throw new Error(`Invalid payment response: missing ${name}.`);
+export interface CreatePaymentResponse {
+  readonly payment: RecordedPayment;
+  readonly allocation: PaymentAllocation;
+  readonly duplicate_warnings: DuplicateWarning[];
+  readonly overpayment_warning: OverpaymentWarning | null;
+  readonly invoice_summary: PaymentOperationSummary;
 }
 
-function requiredTimestamp(value: unknown, name: string): string {
-  if (typeof value === 'string' && value.trim()) {
-    return value;
-  }
-  throw new Error(`Invalid payment response: missing ${name}.`);
+export interface DuplicatePaymentFeatures {
+  readonly vendorSimilarity: number;
+  readonly invoiceNumberSimilarity: number;
+  readonly exactAmountMatch: boolean;
+  readonly amountDifference: DecimalValue | null;
+  readonly amountSimilarity: number | null;
+  readonly dateDifferenceDays: number | null;
+  readonly currencyMatch: boolean;
+  readonly paymentTermsSimilarity: number | null;
+  readonly paidAmountMatch: boolean | null;
+  readonly paidAmountSimilarity: number | null;
+  readonly paymentReferenceSimilarity: number | null;
+  readonly samePaymentRun: boolean | null;
+  readonly partialPaymentRatio: number | null;
 }
 
-function nullableString(value: unknown): string | null {
-  return value === null || value === undefined || value === '' ? null : String(value);
-}
-
-function normalizePayment(value: unknown): Payment {
-  const raw = unwrapPayment(value);
-  const status = field(raw, 'status');
-  if (status !== 'pending' && status !== 'successful' && status !== 'failed') {
-    throw new Error('Invalid payment response: unsupported status.');
-  }
-  const amount = field(raw, 'amount');
-  const currency = field(raw, 'currency');
-  const idempotencyKey = field(raw, 'idempotencyKey', 'idempotency_key');
-
-  if (
-    (typeof amount !== 'string' && typeof amount !== 'number') ||
-    typeof currency !== 'string' ||
-    typeof idempotencyKey !== 'string'
-  ) {
-    throw new Error('Invalid payment response: missing payment details.');
-  }
-
-  const createdBy = field(raw, 'createdBy', 'created_by');
-  return {
-    id: requiredInteger(field(raw, 'id'), 'id'),
-    invoiceId: requiredInteger(field(raw, 'invoiceId', 'invoice_id'), 'invoiceId'),
-    amount: String(amount),
-    currency,
-    status,
-    idempotencyKey,
-    paymentReference: nullableString(field(raw, 'paymentReference', 'payment_reference')),
-    failureReason: nullableString(field(raw, 'failureReason', 'failure_reason')),
-    createdBy: requiredInteger(createdBy, 'createdBy'),
-    attemptedAt: requiredTimestamp(field(raw, 'attemptedAt', 'attempted_at'), 'attemptedAt'),
-    statusUpdatedAt: requiredTimestamp(
-      field(raw, 'statusUpdatedAt', 'status_updated_at'),
-      'statusUpdatedAt',
-    ),
-    successfulAt: nullableString(field(raw, 'successfulAt', 'successful_at')),
-    createdAt: requiredTimestamp(field(raw, 'createdAt', 'created_at'), 'createdAt'),
-    updatedAt: requiredTimestamp(field(raw, 'updatedAt', 'updated_at'), 'updatedAt'),
+export interface PredictionModelResult {
+  readonly model_name: string;
+  readonly predicted_class: number | string;
+  readonly label: string;
+  readonly class_probability_estimates: Record<string, number>;
+  readonly probability_warning: string;
+  readonly model_metadata: {
+    readonly artifact_name: string;
+    readonly feature_count: number;
+    readonly feature_names: string[];
+    readonly feature_contract_valid: boolean;
+    readonly classes: (number | string)[];
   };
 }
 
-function normalizePaymentList(value: unknown): Payment[] {
-  if (Array.isArray(value)) {
-    return value.map(normalizePayment);
-  }
-  const root = asRecord(value);
-  const data = root ? asRecord(root['data']) : null;
-  const rows =
-    (root && Array.isArray(root['payments']) && root['payments']) ||
-    (root && Array.isArray(root['items']) && root['items']) ||
-    (root && Array.isArray(root['data']) && root['data']) ||
-    (data && Array.isArray(data['payments']) && data['payments']) ||
-    (data && Array.isArray(data['items']) && data['items']);
-  if (!rows) {
-    throw new Error('Invalid payment list response.');
-  }
-  return rows.map(normalizePayment);
+export interface DuplicatePrediction {
+  readonly first_allocation_id: number;
+  readonly second_allocation_id: number;
+  readonly features: DuplicatePaymentFeatures;
+  readonly missing_feature_inputs: Record<string, string[]>;
+  readonly logistic_regression: PredictionModelResult;
+  readonly random_forest: PredictionModelResult;
 }
 
-@Injectable({
-  providedIn: 'root',
-})
+@Injectable({ providedIn: 'root' })
 export class PaymentApiService {
   private readonly http = inject(HttpClient);
   private readonly config = inject(APP_CONFIG);
@@ -148,56 +122,30 @@ export class PaymentApiService {
     return `${this.config.apiBaseUrl.replace(/\/$/, '')}${path}`;
   }
 
-  getPaymentById(paymentId: number | string): Observable<Payment> {
-    return this.http
-      .get<unknown>(this.endpoint(`/payments/${encodeURIComponent(String(paymentId))}`))
-      .pipe(map(normalizePayment));
+  getPaymentById(paymentId: number): Observable<Payment> {
+    return this.http.get<Payment>(this.endpoint(`/payments/${paymentId}`));
   }
 
   getInvoicePayments(invoiceId: number | string): Observable<Payment[]> {
-    return this.http
-      .get<unknown>(
-        this.endpoint(`/invoices/${encodeURIComponent(String(invoiceId))}/payments`),
-      )
-      .pipe(map(normalizePaymentList));
+    return this.http.get<Payment[]>(
+      this.endpoint(`/invoices/${encodeURIComponent(String(invoiceId))}/payments`),
+    );
   }
 
-  createPayment(
-    invoiceId: number | string,
-    payload: CreatePaymentPayload,
-  ): Observable<Payment> {
-    const body: CreatePaymentPayload = {
-      amount: payload.amount,
-      currency: payload.currency,
-      idempotency_key: payload.idempotency_key,
-      ...(payload.payment_reference ? { payment_reference: payload.payment_reference } : {}),
-    };
-    return this.http
-      .post<unknown>(
-        this.endpoint(`/invoices/${encodeURIComponent(String(invoiceId))}/payments`),
-        body,
-      )
-      .pipe(map(normalizePayment));
+  createPayment(invoiceId: number | string, payload: CreatePaymentPayload): Observable<CreatePaymentResponse> {
+    return this.http.post<CreatePaymentResponse>(
+      this.endpoint(`/invoices/${encodeURIComponent(String(invoiceId))}/payments`), payload,
+    );
   }
 
-  updatePaymentStatus(
-    paymentId: number | string,
-    payload: UpdatePaymentStatusPayload,
-  ): Observable<Payment> {
-    const body: UpdatePaymentStatusPayload = {
-      status: payload.status,
-      ...(payload.payment_reference !== undefined
-        ? { payment_reference: payload.payment_reference }
-        : {}),
-      ...(payload.failure_reason !== undefined
-        ? { failure_reason: payload.failure_reason }
-        : {}),
-    };
-    return this.http
-      .patch<unknown>(
-        this.endpoint(`/payments/${encodeURIComponent(String(paymentId))}/status`),
-        body,
-      )
-      .pipe(map(normalizePayment));
+  voidPayment(paymentId: number, reason: string): Observable<Payment> {
+    return this.http.post<Payment>(this.endpoint(`/payments/${paymentId}/void`), { reason });
+  }
+
+  predictDuplicate(firstAllocationId: number, secondAllocationId: number): Observable<DuplicatePrediction> {
+    return this.http.post<DuplicatePrediction>(this.endpoint('/predictions/duplicate-payment'), {
+      first_allocation_id: firstAllocationId,
+      second_allocation_id: secondAllocationId,
+    });
   }
 }

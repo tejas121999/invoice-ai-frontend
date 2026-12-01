@@ -2,6 +2,22 @@
 
 This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 21.2.6.
 
+## Payment tracking
+
+The invoice review screen records payments that have already been made outside the
+application. Enter the actual date and amount; partial payments are supported.
+An overpayment requires confirmation, and a void requires a reason. Voided records
+remain in the history. Duplicate warnings from the API appear after recording, or
+in the overpayment confirmation when the API returns them; they are not a
+pre-payment duplicate check.
+
+The prediction form accepts two distinct payment **allocation** IDs, including
+allocations on different invoices. The backend does not expose a list of eligible
+allocations or include allocation IDs in payment history/details. Save the ID
+shown when a payment is recorded, or obtain known IDs from an authorized source;
+do not substitute payment IDs. The backend validates eligibility. Model results
+are preliminary estimates, not confirmation of a duplicate or fraud.
+
 ## Development server
 
 To start a local development server, run:

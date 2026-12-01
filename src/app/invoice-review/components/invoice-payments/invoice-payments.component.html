@@ -1,200 +1,171 @@
-<section
-  class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
-  aria-labelledby="payment-history-heading"
->
-  <h2 id="payment-history-heading" class="text-lg font-semibold text-slate-900 dark:text-white">
-    Payment history
-  </h2>
+<section class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900" aria-labelledby="payment-history-heading">
+  <h2 id="payment-history-heading" class="text-lg font-semibold text-slate-900 dark:text-white">Payments</h2>
+  <p class="mt-2 text-sm text-slate-600 dark:text-slate-400">Record payments only after they have been made outside this application.</p>
 
-  @if (summary(); as invoicePaymentSummary) {
-    <dl class="mt-3 grid grid-cols-1 gap-3 text-sm text-slate-700 dark:text-slate-200 sm:grid-cols-3">
-      @if (invoicePaymentSummary.paidAmount !== null) {
-        <div>
-          <dt class="font-medium text-slate-900 dark:text-slate-100">Paid amount</dt>
-          <dd>{{ invoicePaymentSummary.paidAmount }}</dd>
-        </div>
-      }
-      @if (invoicePaymentSummary.paymentStatus) {
-        <div>
-          <dt class="font-medium text-slate-900 dark:text-slate-100">Payment status</dt>
-          <dd>{{ invoicePaymentSummary.paymentStatus }}</dd>
-        </div>
-      }
-      @if (invoicePaymentSummary.lastPaymentAt) {
-        <div>
-          <dt class="font-medium text-slate-900 dark:text-slate-100">Last payment</dt>
-          <dd>{{ invoicePaymentSummary.lastPaymentAt | date: 'medium' }}</dd>
-        </div>
-      }
+  @if (summary(); as s) {
+    <dl class="mt-3 grid gap-3 text-sm text-slate-700 dark:text-slate-200 sm:grid-cols-4">
+      <div><dt class="font-medium">Active paid amount</dt><dd>{{ s.totalPaid }}</dd></div>
+      <div><dt class="font-medium">Remaining</dt><dd>{{ s.remainingAmount }}</dd></div>
+      <div><dt class="font-medium">Overpaid</dt><dd>{{ s.overpaidAmount }}</dd></div>
+      <div><dt class="font-medium">Payment status</dt><dd>{{ s.paymentStatus }}</dd></div>
     </dl>
   } @else if (summaryError()) {
-    <p class="mt-3 text-sm text-slate-600 dark:text-slate-400" role="status">
-      Invoice payment summary is unavailable.
-    </p>
+    <p class="mt-3 text-sm text-red-700 dark:text-red-300" role="alert">{{ summaryError() }}</p>
+  } @else {
+    <p class="mt-3 text-sm" role="status">Loading payment summary…</p>
   }
 
-  <form
-    class="mt-5 grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-4"
-    [formGroup]="paymentForm"
-    (ngSubmit)="submitPayment()"
-  >
+  <form class="mt-5 grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4" [formGroup]="paymentForm" (ngSubmit)="submitPayment()">
+    <fieldset class="contents" [disabled]="creating() || !!confirmation()">
     <div>
-      <label for="payment-amount" class="block text-sm font-medium text-slate-700 dark:text-slate-300">
-        Amount
-      </label>
-      <input
-        id="payment-amount"
-        type="number"
-        min="0"
-        step="0.01"
-        formControlName="amount"
-        class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-white"
-        [attr.aria-invalid]="paymentForm.controls.amount.invalid && paymentForm.controls.amount.touched"
-      />
+      <label for="payment-amount" class="block text-sm font-medium">Amount</label>
+      <input id="payment-amount" type="number" min="0.01" step="0.01" formControlName="amount" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-white" />
       @if (paymentForm.controls.amount.invalid && paymentForm.controls.amount.touched) {
-        <p class="mt-1 text-xs text-red-600" role="alert">Enter an amount greater than zero.</p>
+        <p class="mt-1 text-xs text-red-600" role="alert">Enter a positive amount up to 999999999999.99 with at most two decimal places.</p>
       }
     </div>
-
     <div>
-      <label for="payment-currency" class="block text-sm font-medium text-slate-700 dark:text-slate-300">
-        Currency
-      </label>
-      <input
-        id="payment-currency"
-        type="text"
-        maxlength="3"
-        formControlName="currency"
-        readonly
-        class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-white"
-        [attr.aria-invalid]="paymentForm.controls.currency.invalid && paymentForm.controls.currency.touched"
-      />
-      @if (paymentForm.controls.currency.hasError('invoiceCurrencyUnavailable')) {
-        <p class="mt-1 text-xs text-red-600" role="alert">
-          Invoice currency is unavailable. Payment cannot be submitted.
-        </p>
-      } @else if (paymentForm.controls.currency.hasError('currencyMismatch') && paymentForm.controls.currency.touched) {
-        <p class="mt-1 text-xs text-red-600" role="alert">
-          Payment currency must match the invoice currency.
-        </p>
-      } @else if (paymentForm.controls.currency.hasError('pattern') && paymentForm.controls.currency.touched) {
-        <p class="mt-1 text-xs text-red-600" role="alert">Enter a 3-letter currency code.</p>
+      <label for="payment-currency" class="block text-sm font-medium">Reviewed currency</label>
+      <input id="payment-currency" formControlName="currency" readonly class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-white" />
+      @if (paymentForm.controls.currency.invalid) {
+        <p class="mt-1 text-xs text-red-600" role="alert">Reviewed invoice currency is required.</p>
       }
     </div>
-
     <div>
-      <label for="payment-reference" class="block text-sm font-medium text-slate-700 dark:text-slate-300">
-        Payment reference (optional)
-      </label>
-      <input
-        id="payment-reference"
-        type="text"
-        formControlName="paymentReference"
-        class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-white"
-      />
+      <label for="payment-date" class="block text-sm font-medium">Actual payment date</label>
+      <input id="payment-date" type="date" [max]="today" formControlName="paymentDate" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-white" />
+      @if (paymentForm.controls.paymentDate.invalid && paymentForm.controls.paymentDate.touched) {
+        <p class="mt-1 text-xs text-red-600" role="alert">Enter a payment date that is not in the future.</p>
+      }
     </div>
-
-    <button
-      type="submit"
-      class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
-      [disabled]="isCreating() || updatingPaymentId() !== null"
-      [attr.aria-busy]="isCreating()"
-    >
-      {{ isCreating() ? 'Creating…' : 'Create payment attempt' }}
+    <div>
+      <label for="payment-reference" class="block text-sm font-medium">Reference (optional)</label>
+      <input id="payment-reference" maxlength="128" formControlName="paymentReference" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-white" />
+    </div>
+    <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-60" [disabled]="creating() || voiding() || !!confirmation()" [attr.aria-busy]="creating()">
+      {{ creating() ? 'Recording…' : 'Record payment' }}
     </button>
+    </fieldset>
   </form>
 
-  @if (retryAvailable()) {
-    <button
-      type="button"
-      class="mt-3 rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-700 dark:border-slate-600 dark:text-slate-200"
-      (click)="startNewPaymentAttempt()"
-    >
-      Start a new payment attempt
-    </button>
+  @if (retryAvailable() && !confirmation()) {
+    <div class="mt-3 text-sm">
+      <p>A retry with unchanged details reuses the same request key. If the previous result is uncertain, check history before starting a new record.</p>
+      <button type="button" class="mt-2 rounded-md border border-slate-400 px-3 py-1.5" [disabled]="creating()" (click)="startNewAttempt()">Start a new record instead</button>
+    </div>
   }
 
-  @if (paymentsLoading()) {
-    <p class="mt-5 text-sm text-slate-600 dark:text-slate-400" role="status">
-      Loading payment history…
-    </p>
-  } @else if (paymentsError()) {
-    <p class="mt-5 text-sm text-red-700 dark:text-red-300" role="alert">
-      {{ paymentsError() }}
-    </p>
-  } @else if (payments().length === 0) {
-    <p class="mt-5 text-sm text-slate-600 dark:text-slate-400">No payment attempts yet.</p>
-  } @else {
-    <ul class="mt-5 divide-y divide-slate-200 dark:divide-slate-800">
-      @for (payment of payments(); track payment.id) {
-        <li class="py-4 first:pt-0 last:pb-0">
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <div class="space-y-1 text-sm text-slate-700 dark:text-slate-200">
-              <p class="font-medium text-slate-900 dark:text-white">
-                {{ payment.amount }} {{ payment.currency }}
-                <span class="ml-2 capitalize">{{ payment.status }}</span>
-              </p>
-              <p>Reference: {{ payment.paymentReference || '—' }}</p>
-              <p>Attempted: {{ payment.attemptedAt ? (payment.attemptedAt | date: 'medium') : '—' }}</p>
-              @if (payment.successfulAt) {
-                <p>Successful: {{ payment.successfulAt | date: 'medium' }}</p>
-              }
-              @if (payment.failureReason) {
-                <p>Failure reason: {{ payment.failureReason }}</p>
-              }
-            </div>
+  @if (confirmation(); as warning) {
+    <div class="mt-4 rounded-md border border-amber-400 p-4 text-sm" role="alert">
+      <p class="font-semibold">{{ warning.message }}</p>
+      <p>Proposed payment: {{ warning.proposed_payment_amount }}; projected total paid: {{ warning.projected_total_paid_amount }}.</p>
+      <p>Projected overpayment: {{ warning.projected_overpaid_amount }}. Confirm to record this payment.</p>
+      @for (duplicate of warning.duplicate_warnings; track $index) {
+        <p>Potential duplicate with payment #{{ duplicate.payment_id }}: {{ duplicate.message }}</p>
+      }
+      <div class="mt-3 flex gap-2">
+        <button type="button" class="rounded-md bg-amber-700 px-3 py-2 text-white disabled:opacity-60" [disabled]="creating()" (click)="confirmOverpayment()">Confirm overpayment</button>
+        <button type="button" class="rounded-md border border-slate-400 px-3 py-2 disabled:opacity-60" [disabled]="creating()" (click)="cancelOverpayment()">Cancel</button>
+      </div>
+    </div>
+  }
 
-            @if (canUpdateStatus(payment)) {
-              <div class="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  class="rounded-md bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-600 disabled:opacity-60"
-                  [disabled]="updatingPaymentId() !== null || isCreating()"
-                  (click)="markSuccessful(payment)"
-                >
-                  {{ updatingPaymentId() === payment.id ? 'Updating…' : 'Mark as Successful' }}
-                </button>
-                @if (failingPaymentId() === payment.id) {
-                  <label class="sr-only" [attr.for]="'failure-reason-' + payment.id">
-                    Failure reason (optional)
-                  </label>
-                  <input
-                    [id]="'failure-reason-' + payment.id"
-                    type="text"
-                    [formControl]="failureReasonControl"
-                    placeholder="Failure reason (optional)"
-                    class="rounded-md border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-600 dark:bg-slate-950 dark:text-white"
-                  />
-                  <button
-                    type="button"
-                    class="rounded-md bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-60"
-                    [disabled]="updatingPaymentId() !== null || isCreating()"
-                    (click)="markFailed(payment)"
-                  >
-                    Mark as Failed
-                  </button>
-                  <button
-                    type="button"
-                    class="rounded-md border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-600"
-                    (click)="cancelFailure()"
-                  >
-                    Cancel
-                  </button>
-                } @else {
-                  <button
-                    type="button"
-                    class="rounded-md border border-red-300 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950"
-                    [disabled]="updatingPaymentId() !== null || isCreating()"
-                    (click)="beginFailure(payment)"
-                  >
-                    Mark as Failed
-                  </button>
-                }
-              </div>
+  @if (createResult(); as result) {
+    <div class="mt-4 rounded-md border border-slate-300 p-4 text-sm" role="status">
+      <p>Recorded payment #{{ result.payment.id }}. Allocation ID: {{ result.allocation.id }} (amount {{ result.allocation.allocatedAmount }}).</p>
+      <p>Save the allocation ID for future predictions; payment IDs and allocation IDs are different.</p>
+      @if (result.overpayment_warning) { <p>{{ result.overpayment_warning.message }} Overpaid: {{ result.overpayment_warning.projected_overpaid_amount }}.</p> }
+      @for (warning of result.duplicate_warnings; track $index) {
+        <p class="text-amber-700 dark:text-amber-300">Potential duplicate with payment #{{ warning.payment_id }}: {{ warning.message }}</p>
+      }
+    </div>
+  }
+
+  <h3 class="mt-6 font-semibold">Payment history</h3>
+  @if (paymentsLoading()) {
+    <p class="mt-2 text-sm" role="status">Loading payment history…</p>
+  } @else if (paymentsError()) {
+    <p class="mt-2 text-sm text-red-700 dark:text-red-300" role="alert">{{ paymentsError() }}</p>
+  } @else if (payments().length === 0) {
+    <p class="mt-2 text-sm text-slate-600 dark:text-slate-400">No payments recorded.</p>
+  } @else {
+    <ul class="mt-3 divide-y divide-slate-200 dark:divide-slate-800">
+      @for (payment of payments(); track payment.id) {
+        <li class="flex flex-wrap justify-between gap-3 py-4 text-sm">
+          <div class="space-y-1">
+            <p class="font-medium">Payment #{{ payment.id }} — {{ payment.amount }} {{ payment.currency }}
+              @if (payment.voidedAt) { <span class="text-red-700 dark:text-red-300">Voided</span> } @else { <span class="text-emerald-700 dark:text-emerald-300">Active</span> }
+            </p>
+            <p>Payment date: {{ payment.paymentDate || 'Unavailable' }}</p>
+            <p>Reference: {{ payment.paymentReference || '—' }}</p>
+            <p>Created: {{ payment.createdAt | date: 'medium' }}</p>
+            @if (payment.voidedAt) {
+              <p>Voided: {{ payment.voidedAt | date: 'medium' }} by user #{{ payment.voidedBy }}</p>
+              <p>Reason: {{ payment.voidReason }}</p>
+            }
+          </div>
+          <div class="flex items-start gap-2">
+            <button type="button" class="rounded-md border border-slate-400 px-3 py-1.5 disabled:opacity-60" [disabled]="detailLoading()" (click)="loadDetail(payment)">View details</button>
+            @if (!payment.voidedAt) {
+              <button type="button" class="rounded-md border border-red-400 px-3 py-1.5 text-red-700 disabled:opacity-60 dark:text-red-300" [disabled]="creating() || voiding() || !!confirmation()" (click)="beginVoid(payment)">Void payment</button>
             }
           </div>
         </li>
       }
     </ul>
+  }
+  @if (detailLoading()) { <p role="status">Loading payment details…</p> }
+  @if (detailError()) { <p class="text-sm text-red-700" role="alert">{{ detailError() }}</p> }
+  @if (detail(); as payment) {
+    <div class="mt-3 rounded-md border border-slate-300 p-3 text-sm">
+      <p class="font-semibold">Payment #{{ payment.id }} details</p>
+      <p>Invoice #{{ payment.invoiceId }}; created by user #{{ payment.createdBy }}; updated {{ payment.updatedAt | date: 'medium' }}</p>
+      <p>{{ payment.amount }} {{ payment.currency }}; date: {{ payment.paymentDate || 'Unavailable' }}; reference: {{ payment.paymentReference || '—' }}</p>
+      @if (payment.voidedAt) { <p>Voided {{ payment.voidedAt | date: 'medium' }} by user #{{ payment.voidedBy }}: {{ payment.voidReason }}</p> }
+      <button type="button" class="mt-2 underline" (click)="detail.set(null)">Close details</button>
+    </div>
+  }
+  @if (voidTarget(); as payment) {
+    <form class="mt-4 rounded-md border border-red-300 p-4 text-sm" role="dialog" aria-labelledby="void-heading" (submit)="$event.preventDefault(); confirmVoid()">
+      <p id="void-heading" class="font-semibold">Confirm void of payment #{{ payment.id }}</p>
+      <p>The payment will remain in the history.</p>
+      <label for="void-reason" class="mt-2 block">Reason (required)</label>
+      <textarea id="void-reason" maxlength="500" [formControl]="voidReason" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-white"></textarea>
+      @if (voidReason.invalid && voidReason.touched) { <p class="text-red-700" role="alert">Enter a reason of 1–500 nonblank characters.</p> }
+      <div class="mt-2 flex gap-2">
+        <button type="submit" class="rounded-md bg-red-700 px-3 py-2 text-white disabled:opacity-60" [disabled]="voiding()">{{ voiding() ? 'Voiding…' : 'Confirm void' }}</button>
+        <button type="button" class="rounded-md border border-slate-400 px-3 py-2 disabled:opacity-60" [disabled]="voiding()" (click)="cancelVoid()">Cancel</button>
+      </div>
+    </form>
+  }
+
+  <h3 class="mt-6 font-semibold">Duplicate-payment prediction</h3>
+  <p class="mt-2 text-sm">Enter two known, distinct active allocation IDs. The API does not provide an allocation list; payment IDs are not allocation IDs. Allocations may belong to different invoices.</p>
+  <p class="mt-2 text-sm text-amber-700 dark:text-amber-300">Predictions are preliminary and not calibrated for real-world risk. They do not confirm a duplicate or fraud.</p>
+  <form class="mt-3 grid items-end gap-3 sm:grid-cols-3" [formGroup]="predictionForm" (ngSubmit)="predict()">
+    <div><label for="first-allocation" class="block text-sm">First allocation ID</label><input id="first-allocation" type="number" min="1" step="1" formControlName="first" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-white" /></div>
+    <div><label for="second-allocation" class="block text-sm">Second allocation ID</label><input id="second-allocation" type="number" min="1" step="1" formControlName="second" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 dark:border-slate-600 dark:bg-slate-950 dark:text-white" /></div>
+    <button type="submit" class="rounded-md bg-indigo-600 px-3 py-2 text-sm text-white disabled:opacity-60" [disabled]="predicting()">{{ predicting() ? 'Predicting…' : 'Request prediction' }}</button>
+  </form>
+  @if (predictionForm.invalid && predictionForm.touched) { <p class="mt-2 text-sm text-red-700" role="alert">Enter two positive integer allocation IDs.</p> }
+  @if (predictionError()) { <p class="mt-2 text-sm text-red-700 dark:text-red-300" role="alert">{{ predictionError() }}</p> }
+  @if (prediction(); as result) {
+    <div class="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+      @for (model of [result.logistic_regression, result.random_forest]; track model.model_name) {
+        <div class="rounded-md border border-slate-300 p-3">
+          <p class="font-semibold">{{ model.model_name }}</p>
+          <p>Predicted class: {{ model.predicted_class }} ({{ model.label }})</p>
+          @for (probability of model.class_probability_estimates | keyvalue; track probability.key) {
+            <p>Class {{ probability.key }} estimate: {{ probability.value }}</p>
+          }
+          <p class="mt-2">{{ model.probability_warning }}</p>
+        </div>
+      }
+    </div>
+    <details class="mt-3 text-sm">
+      <summary>Feature information</summary>
+      @for (feature of result.features | keyvalue; track feature.key) { <p>{{ feature.key }}: {{ feature.value === null ? 'Unavailable' : feature.value }}</p> }
+      @for (missing of result.missing_feature_inputs | keyvalue; track missing.key) { <p>{{ missing.key }} missing inputs: {{ missing.value.join(', ') }}</p> }
+    </details>
   }
 </section>

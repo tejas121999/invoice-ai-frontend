@@ -1,334 +1,258 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
+import { FormControl, FormGroup } from '@angular/forms';
 import { ToastrService } from 'ngx-toastr';
 import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { InvoiceApiService } from '../../../services/invoice-api.service';
-import {
-  CreatePaymentPayload,
-  Payment,
-  PaymentApiService,
-  UpdatePaymentStatusPayload,
-} from '../../../services/payment-api.service';
+import { CreatePaymentPayload, CreatePaymentResponse, Payment, PaymentApiService } from '../../../services/payment-api.service';
 import { InvoicePaymentsComponent } from './invoice-payments.component';
 
-function makePayment(status: Payment['status'] = 'pending'): Payment {
-  return {
-    id: 8,
-    invoiceId: 42,
-    amount: '250.00',
-    currency: 'USD',
-    status,
-    idempotencyKey: 'payment-key',
-    paymentReference: 'BANK-001',
-    failureReason: status === 'failed' ? 'Declined' : null,
-    createdBy: 3,
-    attemptedAt: '2026-11-29T10:00:00Z',
-    statusUpdatedAt: '2026-11-29T10:00:00Z',
-    successfulAt: status === 'successful' ? '2026-11-29T10:05:00Z' : null,
-    createdAt: '2026-11-29T10:00:00Z',
-    updatedAt: '2026-11-29T10:00:00Z',
-  };
+const payment: Payment = {
+  id: 8, invoiceId: 42, amount: '100.00', currency: 'USD', idempotencyKey: 'key',
+  paymentReference: 'REF', createdBy: 3, paymentDate: '2026-01-01', voidedAt: null,
+  voidedBy: null, voidReason: null, createdAt: '2026-01-01T10:00:00', updatedAt: '2026-01-01T10:00:00',
+};
+const voided: Payment = { ...payment, id: 9, voidedAt: '2026-01-02T10:00:00', voidedBy: 3, voidReason: 'Mistake' };
+const created: CreatePaymentResponse = {
+  payment, allocation: { id: 77, paymentId: 8, invoiceId: 42, allocatedAmount: '100.00',
+    createdAt: payment.createdAt, updatedAt: payment.updatedAt },
+  duplicate_warnings: [], overpayment_warning: null,
+  invoice_summary: { invoice_total: '100', existing_active_paid_amount: '0',
+    proposed_payment_amount: '100', projected_total_paid_amount: '100', projected_overpaid_amount: '0' },
+};
+const conflict = {
+  code: 'OVERPAYMENT_CONFIRMATION_REQUIRED', message: 'Exceeds total.',
+  invoice_total: '100', existing_active_paid_amount: '50', proposed_payment_amount: '100',
+  projected_total_paid_amount: '150', projected_overpaid_amount: '50',
+  duplicate_warnings: [{ payment_id: 7, reason: 'EXACT_PAYMENT_REFERENCE', message: 'Same reference.' }],
+};
+
+interface ComponentAccess {
+  paymentForm: FormGroup<{
+    amount: FormControl<string>; currency: FormControl<string>;
+    paymentDate: FormControl<string>; paymentReference: FormControl<string>;
+  }>;
+  predictionForm: FormGroup<{ first: FormControl<string>; second: FormControl<string> }>;
+  voidReason: FormControl<string>;
+  submitPayment(): void;
+  confirmOverpayment(): void;
+  cancelOverpayment(): void;
+  beginVoid(payment: Payment): void;
+  confirmVoid(): void;
+  loadDetail(payment: Payment): void;
+  predict(): void;
 }
 
 describe('InvoicePaymentsComponent', () => {
   let fixture: ReturnType<typeof TestBed.createComponent<InvoicePaymentsComponent>>;
-  let paymentApi: {
+  let instance: ComponentAccess;
+  let api: {
     getInvoicePayments: ReturnType<typeof vi.fn>;
     createPayment: ReturnType<typeof vi.fn>;
-    updatePaymentStatus: ReturnType<typeof vi.fn>;
+    voidPayment: ReturnType<typeof vi.fn>;
+    getPaymentById: ReturnType<typeof vi.fn>;
+    predictDuplicate: ReturnType<typeof vi.fn>;
   };
   let invoiceApi: { getInvoice: ReturnType<typeof vi.fn> };
   let toastr: { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
-    paymentApi = {
-      getInvoicePayments: vi.fn(() => of([makePayment()])),
-      createPayment: vi.fn((_id: number | string, _payload: CreatePaymentPayload) =>
-        of(makePayment()),
-      ),
-      updatePaymentStatus: vi.fn(
-        (_id: number | string, _payload: UpdatePaymentStatusPayload) => of(makePayment()),
-      ),
+    api = {
+      getInvoicePayments: vi.fn(() => of([payment, voided])),
+      createPayment: vi.fn((_id: string, _payload: CreatePaymentPayload) => of(created)),
+      voidPayment: vi.fn(() => of(voided)),
+      getPaymentById: vi.fn(() => of(payment)),
+      predictDuplicate: vi.fn(),
     };
-    invoiceApi = {
-      getInvoice: vi.fn(() =>
-        of({ paid_amount: '250.00', payment_status: 'partially_paid', last_payment_at: null }),
-      ),
-    };
+    invoiceApi = { getInvoice: vi.fn(() => of({ paymentSummary: {
+      totalPaid: '100.00', remainingAmount: '50.00', overpaidAmount: '0.00', paymentStatus: 'partially_paid',
+    } })) };
     toastr = { success: vi.fn(), error: vi.fn() };
     TestBed.configureTestingModule({
       imports: [InvoicePaymentsComponent],
       providers: [
-        { provide: PaymentApiService, useValue: paymentApi },
+        { provide: PaymentApiService, useValue: api },
         { provide: InvoiceApiService, useValue: invoiceApi },
         { provide: ToastrService, useValue: toastr },
       ],
     });
     fixture = TestBed.createComponent(InvoicePaymentsComponent);
+    instance = fixture.componentInstance as unknown as ComponentAccess;
     fixture.componentRef.setInput('invoiceId', '42');
     fixture.componentRef.setInput('invoiceCurrency', 'USD');
     fixture.detectChanges();
   });
 
-  it('populates payment currency from the invoice detail currency', () => {
-    const instance = fixture.componentInstance as unknown as {
-      paymentForm: { controls: { currency: { value: string } } };
-    };
-    expect(instance.paymentForm.controls.currency.value).toBe('USD');
-    expect(instance.paymentForm.controls.currency.value).not.toBe('INR');
-  });
+  function fill(amount = '100.00', date = '2026-01-01'): void {
+    instance.paymentForm.setValue({ amount, currency: 'USD', paymentDate: date, paymentReference: 'REF' });
+  }
 
-  it('loads payment history and the backend invoice payment summary', () => {
-    expect(paymentApi.getInvoicePayments).toHaveBeenCalledWith('42');
-    expect(invoiceApi.getInvoice).toHaveBeenCalledWith('42');
-    expect(fixture.nativeElement.textContent).toContain('250.00 USD');
-    expect(fixture.nativeElement.textContent).toContain('Paid amount');
-    expect(fixture.nativeElement.textContent).toContain('partially_paid');
-  });
-
-  it('creates a payment with a generated idempotency key and refreshes history and summary', () => {
-    const instance = fixture.componentInstance as unknown as {
-      paymentForm: {
-        setValue(value: { amount: string; currency: string; paymentReference: string }): void;
-      };
-      submitPayment(): void;
-    };
-    instance.paymentForm.setValue({
-      amount: '125.50',
-      currency: 'usd',
-      paymentReference: 'REF-2',
-    });
-    instance.submitPayment();
-
-    expect(paymentApi.createPayment).toHaveBeenCalledOnce();
-    const [invoiceId, payload] = paymentApi.createPayment.mock.calls[0] as [
-      string,
-      CreatePaymentPayload,
-    ];
-    expect(invoiceId).toBe('42');
-    expect(payload).toMatchObject({
-      amount: '125.50',
-      currency: 'USD',
-      payment_reference: 'REF-2',
-    });
-    expect(payload.idempotency_key).toMatch(/^payment-/);
-    expect(payload).not.toHaveProperty('createdBy');
-    expect(payload).not.toHaveProperty('invoiceId');
-    expect(paymentApi.getInvoicePayments).toHaveBeenCalledTimes(2);
-    expect(invoiceApi.getInvoice).toHaveBeenCalledTimes(2);
-    expect(toastr.success).toHaveBeenCalledWith('Payment attempt created successfully.', 'Payment');
-  });
-
-  it('prevents submission when payment currency does not match the invoice', () => {
-    const instance = fixture.componentInstance as unknown as {
-      paymentForm: {
-        setValue(value: { amount: string; currency: string; paymentReference: string }): void;
-      };
-      submitPayment(): void;
-    };
-    instance.paymentForm.setValue({ amount: '100', currency: 'EUR', paymentReference: '' });
-    instance.submitPayment();
-
-    expect(paymentApi.createPayment).not.toHaveBeenCalled();
-  });
-
-  it('rejects a non-positive amount before making an API request', () => {
-    const instance = fixture.componentInstance as unknown as {
-      paymentForm: {
-        setValue(value: { amount: string; currency: string; paymentReference: string }): void;
-      };
-      submitPayment(): void;
-    };
-    instance.paymentForm.setValue({ amount: '0', currency: 'USD', paymentReference: '' });
-    instance.submitPayment();
-
-    expect(paymentApi.createPayment).not.toHaveBeenCalled();
-  });
-
-  it('prevents a duplicate create request while the first submission is pending', () => {
-    const pendingRequest = new Subject<Payment>();
-    paymentApi.createPayment.mockReturnValue(pendingRequest);
-    const instance = fixture.componentInstance as unknown as {
-      paymentForm: {
-        setValue(value: { amount: string; currency: string; paymentReference: string }): void;
-      };
-      submitPayment(): void;
-    };
-    instance.paymentForm.setValue({ amount: '100', currency: 'USD', paymentReference: '' });
-    instance.submitPayment();
-    instance.submitPayment();
-
-    expect(paymentApi.createPayment).toHaveBeenCalledOnce();
-    pendingRequest.next(makePayment());
-    pendingRequest.complete();
-  });
-
-  it('reuses the idempotency key when retrying the same failed request', () => {
-    paymentApi.createPayment
-      .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 0 })))
-      .mockReturnValueOnce(of(makePayment()));
-    const instance = fixture.componentInstance as unknown as {
-      paymentForm: {
-        setValue(value: { amount: string; currency: string; paymentReference: string }): void;
-      };
-      submitPayment(): void;
-    };
-    instance.paymentForm.setValue({ amount: '100.00', currency: 'USD', paymentReference: 'R-1' });
-    instance.submitPayment();
-    const firstPayload = paymentApi.createPayment.mock.calls[0]?.[1] as CreatePaymentPayload;
-    instance.submitPayment();
-    const retryPayload = paymentApi.createPayment.mock.calls[1]?.[1] as CreatePaymentPayload;
-
-    expect(retryPayload.idempotency_key).toBe(firstPayload.idempotency_key);
-  });
-
-  it('generates a new idempotency key when explicitly starting a new attempt', () => {
-    paymentApi.createPayment
-      .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 0 })))
-      .mockReturnValueOnce(of(makePayment()));
-    const instance = fixture.componentInstance as unknown as {
-      paymentForm: {
-        setValue(value: { amount: string; currency: string; paymentReference: string }): void;
-      };
-      submitPayment(): void;
-      startNewPaymentAttempt(): void;
-    };
-    instance.paymentForm.setValue({ amount: '100.00', currency: 'USD', paymentReference: 'R-1' });
-    instance.submitPayment();
-    const firstKey = (paymentApi.createPayment.mock.calls[0]?.[1] as CreatePaymentPayload)
-      .idempotency_key;
-    instance.startNewPaymentAttempt();
-    instance.submitPayment();
-    const nextKey = (paymentApi.createPayment.mock.calls[1]?.[1] as CreatePaymentPayload)
-      .idempotency_key;
-
-    expect(nextKey).not.toBe(firstKey);
-  });
-
-  it('updates a pending payment to successful and refreshes payment data', () => {
-    const instance = fixture.componentInstance as unknown as {
-      markSuccessful(payment: Payment): void;
-    };
-    instance.markSuccessful(makePayment('pending'));
-
-    expect(paymentApi.updatePaymentStatus).toHaveBeenCalledWith(8, {
-      status: 'successful',
-      payment_reference: 'BANK-001',
-      failure_reason: null,
-    });
-    expect(paymentApi.getInvoicePayments).toHaveBeenCalledTimes(2);
-    expect(invoiceApi.getInvoice).toHaveBeenCalledTimes(2);
-    expect(toastr.success).toHaveBeenCalledWith('Payment status updated successfully.', 'Payment');
-  });
-
-  it('updates a pending payment to failed with an optional failure reason', () => {
-    const instance = fixture.componentInstance as unknown as {
-      beginFailure(payment: Payment): void;
-      markFailed(payment: Payment): void;
-      failureReasonControl: { setValue(value: string): void };
-    };
-    const payment = makePayment('pending');
-    instance.beginFailure(payment);
-    instance.failureReasonControl.setValue('Bank declined');
-    instance.markFailed(payment);
-
-    expect(paymentApi.updatePaymentStatus).toHaveBeenCalledWith(8, {
-      status: 'failed',
-      payment_reference: 'BANK-001',
-      failure_reason: 'Bank declined',
-    });
-    expect(invoiceApi.getInvoice).toHaveBeenCalledTimes(2);
-  });
-
-  it('does not request status changes for terminal payments', () => {
-    const instance = fixture.componentInstance as unknown as {
-      payments: { set(value: Payment[]): void };
-      markSuccessful(payment: Payment): void;
-      beginFailure(payment: Payment): void;
-      markFailed(payment: Payment): void;
-    };
-    const terminalPayments = [makePayment('successful'), makePayment('failed')];
-    instance.payments.set(terminalPayments);
+  it('displays active and voided history and backend totals, and fetches details', () => {
+    const text: string = fixture.nativeElement.textContent;
+    expect(text).toContain('Payment #8');
+    expect(text).toContain('Payment #9');
+    expect(text).toContain('Voided');
+    expect(text).toContain('Mistake');
+    expect(text).toContain('100.00');
+    expect(text).toContain('50.00');
+    instance.loadDetail(payment);
     fixture.detectChanges();
-    for (const payment of terminalPayments) {
-      instance.markSuccessful(payment);
-      instance.beginFailure(payment);
-      instance.markFailed(payment);
-    }
-
-    expect(paymentApi.updatePaymentStatus).not.toHaveBeenCalled();
-    expect(fixture.nativeElement.textContent).not.toContain('Mark as Successful');
+    expect(api.getPaymentById).toHaveBeenCalledWith(8);
+    expect(fixture.nativeElement.textContent).toContain('Payment #8 details');
   });
 
-  it('maps API conflicts to a safe user-facing error', () => {
-    paymentApi.createPayment.mockReturnValue(
-      throwError(() => new HttpErrorResponse({ status: 409, statusText: 'Conflict' })),
-    );
-    const instance = fixture.componentInstance as unknown as {
-      paymentForm: {
-        setValue(value: { amount: string; currency: string; paymentReference: string }): void;
-      };
-      submitPayment(): void;
-    };
-    instance.paymentForm.setValue({ amount: '100', currency: 'USD', paymentReference: '' });
+  it.each(['100.00', '25.00'])('records a full or partial amount %s and refreshes both views', (amount) => {
+    fill(amount);
     instance.submitPayment();
-
-    expect(toastr.error).toHaveBeenCalledWith(
-      'The payment conflicts with its current state. Refresh and try again.',
-      'Payment creation failed',
-    );
+    expect(api.createPayment).toHaveBeenCalledWith('42', expect.objectContaining({
+      amount, currency: 'USD', payment_date: '2026-01-01', payment_reference: 'REF', confirm_overpayment: false,
+    }));
+    expect(api.getInvoicePayments).toHaveBeenCalledTimes(2);
+    expect(invoiceApi.getInvoice).toHaveBeenCalledTimes(2);
+    expect(toastr.success).toHaveBeenCalledWith('Payment recorded.', 'Payment');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Allocation ID: 77');
   });
 
-  it('maps HTTP 400 payment validation errors to a safe user-friendly message', () => {
-    paymentApi.createPayment.mockReturnValue(
-      throwError(
-        () =>
-          new HttpErrorResponse({
-            status: 400,
-            statusText: 'Bad Request',
-            error: { detail: 'internal backend exception details' },
-          }),
-      ),
-    );
-    const instance = fixture.componentInstance as unknown as {
-      paymentForm: {
-        setValue(value: { amount: string; currency: string; paymentReference: string }): void;
-      };
-      submitPayment(): void;
-    };
-    instance.paymentForm.setValue({ amount: '100', currency: 'USD', paymentReference: '' });
-    instance.submitPayment();
-
-    expect(toastr.error).toHaveBeenCalledWith(
-      'The payment details or status change are not valid for this invoice. Check the currency and payment state.',
-      'Payment creation failed',
-    );
+  it('records multiple payments with distinct idempotency keys', () => {
+    fill('25'); instance.submitPayment();
+    fill('25'); instance.submitPayment();
+    const keys = api.createPayment.mock.calls.map((call) => (call[1] as CreatePaymentPayload).idempotency_key);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).not.toBe(keys[1]);
   });
 
-  it('maps validation errors without exposing backend response details', () => {
-    paymentApi.createPayment.mockReturnValue(
-      throwError(
-        () =>
-          new HttpErrorResponse({
-            status: 422,
-            statusText: 'Unprocessable Entity',
-            error: { detail: 'internal backend validation details' },
-          }),
-      ),
-    );
-    const instance = fixture.componentInstance as unknown as {
-      paymentForm: {
-        setValue(value: { amount: string; currency: string; paymentReference: string }): void;
-      };
-      submitPayment(): void;
-    };
-    instance.paymentForm.setValue({ amount: '100', currency: 'USD', paymentReference: '' });
-    instance.submitPayment();
+  it('displays backend duplicate warnings without blocking creation', () => {
+    api.createPayment.mockReturnValue(of({ ...created, duplicate_warnings: conflict.duplicate_warnings }));
+    fill(); instance.submitPayment(); fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Same reference.');
+    expect(api.createPayment).toHaveBeenCalledOnce();
+  });
 
-    expect(toastr.error).toHaveBeenCalledWith(
-      'Payment details are invalid. Check the amount and currency.',
-      'Payment creation failed',
-    );
+  it('requests explicit overpayment confirmation using the same key and exposes duplicate warnings', () => {
+    api.createPayment.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 409, error: { detail: conflict } })))
+      .mockReturnValueOnce(of(created));
+    fill(); instance.submitPayment(); fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Exceeds total.');
+    expect(fixture.nativeElement.textContent).toContain('Same reference.');
+    instance.confirmOverpayment();
+    const first = api.createPayment.mock.calls[0][1] as CreatePaymentPayload;
+    const second = api.createPayment.mock.calls[1][1] as CreatePaymentPayload;
+    expect(second.idempotency_key).toBe(first.idempotency_key);
+    expect(second.confirm_overpayment).toBe(true);
+  });
+
+  it('does not create an overpayment when confirmation is cancelled', () => {
+    api.createPayment.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409, error: { detail: conflict } })));
+    fill(); instance.submitPayment(); instance.cancelOverpayment(); instance.confirmOverpayment();
+    expect(api.createPayment).toHaveBeenCalledOnce();
+  });
+
+  it.each(['0', '-1', '1.234', '1000000000000'])('rejects invalid amount %s', (amount) => {
+    fill(amount); instance.submitPayment();
+    expect(api.createPayment).not.toHaveBeenCalled();
+  });
+
+  it('rejects future and invalid dates and surfaces backend validation errors', () => {
+    fill('50', '9999-12-31'); instance.submitPayment();
+    fill('50', '2026-02-31'); instance.submitPayment();
+    expect(api.createPayment).not.toHaveBeenCalled();
+    api.createPayment.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 422, error: { detail: [{ msg: 'Invalid date' }] } })));
+    fill('50'); instance.submitPayment();
+    expect(toastr.error).toHaveBeenCalledWith('Invalid date', 'Payment creation failed');
+  });
+
+  it('prevents concurrent submissions and reuses the key after an uncertain failure', () => {
+    const pending = new Subject<CreatePaymentResponse>();
+    api.createPayment.mockReturnValueOnce(pending).mockReturnValueOnce(of(created));
+    fill(); instance.submitPayment(); instance.submitPayment();
+    expect(api.createPayment).toHaveBeenCalledOnce();
+    pending.error(new HttpErrorResponse({ status: 0 }));
+    instance.submitPayment();
+    expect((api.createPayment.mock.calls[0][1] as CreatePaymentPayload).idempotency_key)
+      .toBe((api.createPayment.mock.calls[1][1] as CreatePaymentPayload).idempotency_key);
+  });
+
+  it('requires a nonblank reason, voids an active payment and preserves history', () => {
+    const newlyVoided = { ...payment, voidedAt: '2026-01-03T10:00:00', voidedBy: 3, voidReason: 'Mistake' };
+    api.voidPayment.mockReturnValue(of(newlyVoided));
+    api.getInvoicePayments.mockReturnValue(of([newlyVoided, voided]));
+    instance.beginVoid(payment);
+    instance.confirmVoid();
+    instance.voidReason.setValue('   ');
+    instance.confirmVoid();
+    expect(api.voidPayment).not.toHaveBeenCalled();
+    instance.voidReason.setValue(' Mistake ');
+    instance.confirmVoid();
+    expect(api.voidPayment).toHaveBeenCalledWith(8, 'Mistake');
+    expect(api.getInvoicePayments).toHaveBeenCalledTimes(2);
+    expect(invoiceApi.getInvoice).toHaveBeenCalledTimes(2);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Mistake');
+    expect(fixture.nativeElement.textContent).toContain('Payment #8');
+    expect(fixture.nativeElement.textContent).toContain('Payment #9');
+    expect(fixture.nativeElement.textContent).not.toContain('Void payment');
+    instance.beginVoid(voided); instance.confirmVoid();
+    expect(api.voidPayment).toHaveBeenCalledOnce();
+  });
+
+  it('handles the void form submit without a browser navigation', () => {
+    instance.beginVoid(payment);
+    fixture.detectChanges();
+    const form: HTMLFormElement = fixture.nativeElement.querySelector('form[role="dialog"]');
+    const blankSubmit = new Event('submit', { bubbles: true, cancelable: true });
+    form.dispatchEvent(blankSubmit);
+    fixture.detectChanges();
+    expect(blankSubmit.defaultPrevented).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('Enter a reason');
+    expect(api.voidPayment).not.toHaveBeenCalled();
+
+    instance.voidReason.setValue('Incorrect payment');
+    const validSubmit = new Event('submit', { bubbles: true, cancelable: true });
+    form.dispatchEvent(validSubmit);
+    expect(validSubmit.defaultPrevented).toBe(true);
+    expect(api.voidPayment).toHaveBeenCalledWith(8, 'Incorrect payment');
+  });
+
+  it('shows backend repeated-void errors', () => {
+    api.voidPayment.mockReturnValue(throwError(() => new HttpErrorResponse({
+      status: 409, error: { detail: { code: 'PAYMENT_ALREADY_VOIDED', message: 'Payment has already been voided.' } },
+    })));
+    instance.beginVoid(payment); instance.voidReason.setValue('Mistake'); instance.confirmVoid();
+    expect(toastr.error).toHaveBeenCalledWith('Payment has already been voided.', 'Void failed');
+  });
+
+  it.each([[77, 78], [77, 120]])('sends distinct allocation IDs %i and %i and renders both models', (first, second) => {
+    const model = { model_name: 'Logistic Regression', predicted_class: 1, label: 'Duplicate',
+      class_probability_estimates: { '0': 0.3, '1': 0.7 }, probability_warning: 'Preliminary estimates' };
+    api.predictDuplicate.mockReturnValue(of({ first_allocation_id: first, second_allocation_id: second,
+      features: { currencyMatch: true }, missing_feature_inputs: {},
+      logistic_regression: model, random_forest: { ...model, model_name: 'Random Forest' } }));
+    instance.predictionForm.setValue({ first: String(first), second: String(second) });
+    instance.predict(); fixture.detectChanges();
+    expect(api.predictDuplicate).toHaveBeenCalledWith(first, second);
+    expect(fixture.nativeElement.textContent).toContain('Logistic Regression');
+    expect(fixture.nativeElement.textContent).toContain('Random Forest');
+    expect(fixture.nativeElement.textContent).toContain('0.7');
+    expect(fixture.nativeElement.textContent).toContain('currencyMatch');
+  });
+
+  it('rejects missing and identical allocation IDs', () => {
+    instance.predict();
+    instance.predictionForm.setValue({ first: '77', second: '77' });
+    instance.predict(); fixture.detectChanges();
+    expect(api.predictDuplicate).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('Allocation IDs must be different.');
+  });
+
+  it.each([
+    [400, { message: 'Pair not eligible.', errors: [{ allocation_id: 77, message: 'Only active payments are eligible.' }] }, 'Only active payments are eligible.'],
+    [404, { message: 'Allocations not found.', missing_allocation_ids: [78] }, 'Missing allocation IDs: 78'],
+  ])('displays allocation validation errors (%i)', (status, detail, expected) => {
+    api.predictDuplicate.mockReturnValue(throwError(() => new HttpErrorResponse({ status, error: { detail } })));
+    instance.predictionForm.setValue({ first: '77', second: '78' });
+    instance.predict(); fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain(expected);
   });
 });
