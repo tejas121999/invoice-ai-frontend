@@ -16,6 +16,119 @@
       </div>
     }
 
+      <section class="mt-8 rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900" aria-labelledby="duplicate-risk-heading">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 id="duplicate-risk-heading" class="text-lg font-semibold text-slate-900 dark:text-white">Duplicate Payment Risk</h2>
+            <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
+              Run an on-demand check of eligible recorded payments. Results are preliminary indicators for investigation, not confirmed duplicates.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+            [disabled]="duplicateCheckLoading()"
+            [attr.aria-busy]="duplicateCheckLoading()"
+            (click)="runDuplicateCheck()"
+          >
+            {{ duplicateCheckLoading() ? 'Checking…' : 'Run Duplicate Check' }}
+          </button>
+        </div>
+
+        @if (duplicateCheckLoading()) {
+          <p class="mt-4 text-sm text-slate-600 dark:text-slate-400" role="status">Evaluating eligible payment pairs…</p>
+        } @else if (duplicateCheckError()) {
+          <p class="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200" role="alert">
+            {{ duplicateCheckError() }}
+          </p>
+        } @else if (duplicateCheck(); as result) {
+          <p class="mt-4 text-xs text-slate-500 dark:text-slate-400">
+            Counts are for this evaluation only. {{ result.complete ? 'Completed' : 'Incomplete evaluation' }} {{ result.evaluated_at | date: 'medium' }}.
+          </p>
+          @if (!result.complete) {
+            <p class="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200" role="alert">
+              This evaluation is incomplete. Treat its counts and results as partial, not as a complete duplicate check.
+            </p>
+          }
+          <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+            @for (card of [
+              { title: 'Eligible payments', value: result.eligible_payments },
+              { title: 'Evaluated payment pairs', value: result.evaluated_payment_pairs },
+              { title: 'Potential duplicate pairs', value: result.potential_duplicate_pairs }
+            ]; track card.title) {
+              <div class="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+                <p class="text-sm font-medium text-slate-500 dark:text-slate-400">{{ card.title }}</p>
+                <p class="mt-1 text-2xl font-semibold text-slate-900 dark:text-white">{{ card.value }}</p>
+              </div>
+            }
+          </div>
+          <p class="mt-3 text-xs text-amber-700 dark:text-amber-300">{{ result.probability_warning }}</p>
+
+          @if (result.eligible_payments < 2) {
+            <p class="mt-4 text-sm text-slate-600 dark:text-slate-400">At least two eligible payments are needed for comparison.</p>
+          } @else if (result.pairs.length === 0) {
+            <p class="mt-4 text-sm text-slate-600 dark:text-slate-400">No potential duplicate pairs detected in this evaluation.</p>
+          } @else {
+            <div class="mt-4 overflow-x-auto">
+              <table class="w-full min-w-[680px] text-left text-sm">
+                <thead class="border-b border-slate-200 text-xs uppercase text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <tr>
+                    <th scope="col" class="px-3 py-2">Payment pair</th>
+                    <th scope="col" class="px-3 py-2">Logistic Regression</th>
+                    <th scope="col" class="px-3 py-2">Random Forest</th>
+                    <th scope="col" class="px-3 py-2">Comparison</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
+                  @for (pair of result.pairs; track pair.first.allocation_id + '-' + pair.second.allocation_id) {
+                    <tr>
+                      <td class="px-3 py-3 align-top">
+                        <p class="font-medium text-slate-900 dark:text-white">Payment #{{ pair.first.payment_id }} / #{{ pair.second.payment_id }}</p>
+                        <p class="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                          {{ pair.first.amount }} {{ pair.first.currency }} / {{ pair.second.amount }} {{ pair.second.currency }}
+                        </p>
+                      </td>
+                      <td class="px-3 py-3 align-top">{{ pair.logistic_regression.label }}</td>
+                      <td class="px-3 py-3 align-top">{{ pair.random_forest.label }}</td>
+                      <td class="px-3 py-3 align-top">
+                        <details>
+                          <summary class="cursor-pointer font-medium text-indigo-700 dark:text-indigo-300">View details</summary>
+                          <div class="mt-3 grid gap-4 rounded-md bg-slate-50 p-3 dark:bg-slate-950 sm:grid-cols-2">
+                            @for (payment of [pair.first, pair.second]; track payment.allocation_id) {
+                              <div class="space-y-1">
+                                <p class="font-semibold">Payment #{{ payment.payment_id }}</p>
+                                <p>Allocation #{{ payment.allocation_id }}</p>
+                                <p>Invoice #{{ payment.invoice_id }} — {{ payment.invoice_number || 'Not available' }}</p>
+                                <p>Vendor: {{ payment.vendor_name || 'Not available' }}</p>
+                                <p>Amount: {{ payment.amount }} {{ payment.currency }}</p>
+                                <p>Payment date: {{ payment.payment_date }}</p>
+                              </div>
+                            }
+                            <div class="space-y-1 sm:col-span-2">
+                              <p class="font-semibold">Model predictions (independent)</p>
+                              <p>Logistic Regression: {{ pair.logistic_regression.label }} — duplicate estimate {{ formatProbability(duplicateProbability(pair.logistic_regression)) }}</p>
+                              <p>Random Forest: {{ pair.random_forest.label }} — duplicate estimate {{ formatProbability(duplicateProbability(pair.random_forest)) }}</p>
+                              @if (missingFeatureEntries(pair).length > 0) {
+                                <p class="pt-1 font-medium">Missing feature inputs</p>
+                                @for (missing of missingFeatureEntries(pair); track missing.name) {
+                                  <p>{{ missing.name }}: {{ missing.inputs.join(', ') }}</p>
+                                }
+                              }
+                            </div>
+                          </div>
+                        </details>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        } @else {
+          <p class="mt-4 text-sm text-slate-600 dark:text-slate-400">Run a duplicate check to evaluate currently eligible payments.</p>
+        }
+      </section>
+
     <div class="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
       @for (w of widgets(); track w.title) {
         <div

@@ -80,4 +80,24 @@ describe('PaymentApiService', () => {
     await expect(result).rejects.toMatchObject({ status: 401 });
     expect(auth.logout).toHaveBeenCalledOnce();
   });
+
+  it('posts an empty-body dashboard duplicate check through the configured API URL', async () => {
+    auth.getAccessToken.mockReturnValue('test-token');
+    const result = firstValueFrom(service.runDuplicateCheck());
+    const req = http.expectOne('/api/predictions/duplicate-payment/check');
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toBeNull();
+    expect(req.request.headers.get('Authorization')).toBe('Bearer test-token');
+    const response = {
+      evaluated_at: '2026-12-03T10:00:00Z',
+      complete: true,
+      eligible_payments: 2,
+      evaluated_payment_pairs: 1,
+      potential_duplicate_pairs: 1,
+      probability_warning: 'Preliminary estimates.',
+      pairs: [],
+    };
+    req.flush(response);
+    expect(await result).toEqual(response);
+  });
 });

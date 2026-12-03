@@ -113,6 +113,41 @@ export interface DuplicatePrediction {
   readonly random_forest: PredictionModelResult;
 }
 
+export interface DuplicateCheckPayment {
+  readonly payment_id: number;
+  readonly allocation_id: number;
+  readonly invoice_id: number;
+  readonly invoice_number: string | null;
+  readonly vendor_name: string | null;
+  readonly amount: DecimalValue;
+  readonly currency: string;
+  readonly payment_date: string;
+}
+
+export interface DuplicateCheckModelResult {
+  readonly predicted_class: number | string;
+  readonly label: string;
+  readonly class_probability_estimates: Record<string, number>;
+}
+
+export interface DuplicateCheckPair {
+  readonly first: DuplicateCheckPayment;
+  readonly second: DuplicateCheckPayment;
+  readonly logistic_regression: DuplicateCheckModelResult;
+  readonly random_forest: DuplicateCheckModelResult;
+  readonly missing_feature_inputs: Record<string, string[]>;
+}
+
+export interface DuplicateCheckResponse {
+  readonly evaluated_at: string;
+  readonly complete: boolean;
+  readonly eligible_payments: number;
+  readonly evaluated_payment_pairs: number;
+  readonly potential_duplicate_pairs: number;
+  readonly probability_warning: string;
+  readonly pairs: DuplicateCheckPair[];
+}
+
 @Injectable({ providedIn: 'root' })
 export class PaymentApiService {
   private readonly http = inject(HttpClient);
@@ -147,5 +182,12 @@ export class PaymentApiService {
       first_allocation_id: firstAllocationId,
       second_allocation_id: secondAllocationId,
     });
+  }
+
+  runDuplicateCheck(): Observable<DuplicateCheckResponse> {
+    return this.http.post<DuplicateCheckResponse>(
+      this.endpoint('/predictions/duplicate-payment/check'),
+      null,
+    );
   }
 }
