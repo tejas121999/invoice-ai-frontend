@@ -160,7 +160,7 @@ export class InvoiceReviewPageComponent {
         }
         this.result.set(res);
         const fieldsRecord = this.fieldsAsRecord(res.fields);
-        const merged = this.mergeFields(fieldsRecord, res.reviewedFieldsJson);
+        const merged = this.mergeFields(fieldsRecord, res.isReviewed ? res.reviewedFieldsJson : null);
         const currency = merged['currency'];
         this.invoiceCurrency.set(
           typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase() : null,
@@ -391,7 +391,7 @@ export class InvoiceReviewPageComponent {
     reviewedFieldsJson: InvoiceResultResponse['reviewedFieldsJson'],
   ): Record<string, unknown> {
     const reviewed = this.parseReviewedFields(reviewedFieldsJson);
-    return { ...reviewed, ...extractedFields };
+    return { ...extractedFields, ...reviewed };
   }
 
   private parseReviewedFields(
@@ -446,6 +446,9 @@ export class InvoiceReviewPageComponent {
   }
 
   private errorMessage(err: unknown): string {
+    if (err instanceof HttpErrorResponse && err.status === 404 && err.error?.detail === 'Invoice not found.') {
+      return 'Invoice not found.';
+    }
     return this.errorHandling.getErrorMessage(err, {
       defaultMessage: 'Failed to load invoice result.',
       notFoundMessage:

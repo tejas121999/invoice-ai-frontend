@@ -1,11 +1,14 @@
 import { HttpErrorResponse } from '@angular/common/http';
+import { Component, Input } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { FormControl, FormGroup } from '@angular/forms';
+import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
 import { ToastrService } from 'ngx-toastr';
 import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
-import { InvoiceApiService } from '../../../services/invoice-api.service';
+import { InvoiceApiService, InvoiceResultResponse } from '../../../services/invoice-api.service';
 import { CreatePaymentPayload, CreatePaymentResponse, Payment, PaymentApiService } from '../../../services/payment-api.service';
+import { InvoiceReviewPageComponent } from '../invoice-review-page/invoice-review-page.component';
 import { InvoicePaymentsComponent } from './invoice-payments.component';
 
 const payment: Payment = {
@@ -77,6 +80,7 @@ describe('InvoicePaymentsComponent', () => {
         { provide: ToastrService, useValue: toastr },
       ],
     });
+
     fixture = TestBed.createComponent(InvoicePaymentsComponent);
     instance = fixture.componentInstance as unknown as ComponentAccess;
     fixture.componentRef.setInput('invoiceId', '42');
@@ -253,6 +257,146 @@ describe('InvoicePaymentsComponent', () => {
     api.predictDuplicate.mockReturnValue(throwError(() => new HttpErrorResponse({ status, error: { detail } })));
     instance.predictionForm.setValue({ first: '77', second: '78' });
     instance.predict(); fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain(expected);
+  });
+});
+
+@Component({ selector: 'app-invoice-payments', standalone: true, template: '' })
+class ReviewPaymentStub {
+  @Input() invoiceId = '';
+  @Input() invoiceCurrency: string | null = null;
+}
+
+describe('Invoice review initialization', () => {
+  const extracted = {
+    invoiceNumber: 'SYN-2026-0002',
+    vendorName: 'NovaTech Consulting Bill To: Example Research Buyer',
+    invoiceDate: '2026-12-11',
+    dueDate: '2026-12-12',
+    subtotal: 1500,
+    taxAmount: 150,
+    totalAmount: 1650,
+    currency: 'USD',
+  };
+  const reviewed = { vendorName: 'NovaTech Consulting', invoiceDate: '2026-11-12' };
+  let reviewInvoice: ReturnType<typeof vi.fn>;
+  let navigate: ReturnType<typeof vi.fn>;
+
+  function render(
+    fields: InvoiceResultResponse['fields'],
+    reviewedFieldsJson: InvoiceResultResponse['reviewedFieldsJson'],
+    isReviewed = true,
+  ) {
+    const result: InvoiceResultResponse = {
+      invoiceId: 42, status: isReviewed ? 'reviewed' : 'processed',
+      fileName: 'synthetic.pdf', filePath: '', uploadedAt: '', processedAt: null,
+      rawText: '', fields, confidence: { vendorName: 0.95, invoiceDate: 0.95 },
+      reviewedFieldsJson, isReviewed,
+    };
+    reviewInvoice = vi.fn(() => of({ success: true }));
+    navigate = vi.fn(() => Promise.resolve(true));
+    TestBed.configureTestingModule({
+      imports: [InvoiceReviewPageComponent],
+      providers: [
+        { provide: ActivatedRoute, useValue: { parent: null, paramMap: of(convertToParamMap({ id: '42' })) } },
+        { provide: InvoiceApiService, useValue: { getInvoiceResult: vi.fn(() => of(result)), reviewInvoice } },
+        { provide: Router, useValue: { navigate } },
+        { provide: ToastrService, useValue: { success: vi.fn(), error: vi.fn() } },
+      ],
+    });
+
+    TestBed.overrideComponent(InvoiceReviewPageComponent, {
+      remove: { imports: [InvoicePaymentsComponent] },
+      add: { imports: [ReviewPaymentStub] },
+    });
+    const fixture = TestBed.createComponent(InvoiceReviewPageComponent);
+    fixture.detectChanges();
+    const input = (id: string): HTMLInputElement => fixture.nativeElement.querySelector(`input[id="${id}"]`);
+    return { fixture, input };
+  }
+
+  it('displays corrected reviewed vendor and date instead of extracted values', () => {
+    const { input } = render(extracted, reviewed);
+    expect.soft(input('vendorName').value).toBe('NovaTech Consulting');
+    expect.soft(input('invoiceDate').value).toBe('2026-11-12');
+  });
+
+  it('displays extracted values for an unreviewed invoice', () => {
+    const { input } = render(extracted, {}, false);
+    expect(input('vendorName').value).toBe(extracted.vendorName);
+    expect(input('invoiceDate').value).toBe(extracted.invoiceDate);
+  });
+
+  it('falls back to extraction for omitted reviewed fields', () => {
+    const { input } = render(extracted, { paymentTerms: 'Net 30' });
+    expect(input('vendorName').value).toBe(extracted.vendorName);
+    expect(input('invoiceDate').value).toBe(extracted.invoiceDate);
+    expect(input('paymentTerms').value).toBe('Net 30');
+  });
+
+  it('preserves a reviewed numeric zero over an extracted nonzero value', () => {
+    const { input } = render(extracted, { taxAmount: 0 });
+    expect(input('taxAmount').value).toBe('0');
+  });
+
+  it.each([null, ''])('keeps a valid reviewed dynamic value when extraction is %s', (missing) => {
+    const { input } = render({ ...extracted, paymentTerms: missing }, { paymentTerms: 'Net 30' });
+    expect(input('paymentTerms').value).toBe('Net 30');
+  });
+
+  it('allows manual correction and sends it despite high heuristic confidence', () => {
+    const { fixture, input } = render(extracted, {}, false);
+    input('vendorName').value = reviewed.vendorName;
+    input('vendorName').dispatchEvent(new Event('input'));
+    input('invoiceDate').value = reviewed.invoiceDate;
+    input('invoiceDate').dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const form: HTMLFormElement = fixture.nativeElement.querySelector('form[novalidate]');
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(reviewInvoice).toHaveBeenCalledWith('42', expect.objectContaining(reviewed));
+    expect(navigate).toHaveBeenCalledWith(['/history'], expect.anything());
+  });
+
+  it('ignores stale reviewed fields on an unreviewed invoice', () => {
+    const { input } = render(extracted, reviewed, false);
+    expect(input('vendorName').value).toBe(extracted.vendorName);
+    expect(input('invoiceDate').value).toBe(extracted.invoiceDate);
+  });
+
+  it.each([null, ''])('preserves an explicitly cleared reviewed field: %s', (cleared) => {
+    const { input } = render({ ...extracted, paymentTerms: 'Net 30' }, { paymentTerms: cleared });
+    expect(input('paymentTerms').value).toBe('');
+  });
+
+  it('preserves a null reviewed date in serialized reviewed data', () => {
+    const { input } = render(extracted, JSON.stringify({ dueDate: null }));
+    expect(input('dueDate').value).toBe('');
+  });
+});
+
+describe('Invoice review load errors', () => {
+  it.each([
+    [404, { detail: 'Invoice not found.' }, 'Invoice not found.'],
+    [404, { detail: 'Invoice extraction result not found.' }, 'No extraction result was found for this invoice.'],
+    [0, null, 'Cannot reach the server. Check that the API is running.'],
+  ])('displays the appropriate message for HTTP status %i', (status, error, expected) => {
+    TestBed.configureTestingModule({
+      imports: [InvoiceReviewPageComponent],
+      providers: [
+        { provide: ActivatedRoute, useValue: { parent: null, paramMap: of(convertToParamMap({ id: '42' })) } },
+        { provide: InvoiceApiService, useValue: {
+          getInvoiceResult: vi.fn(() => throwError(() => new HttpErrorResponse({ status, error }))),
+        } },
+        { provide: Router, useValue: { navigate: vi.fn() } },
+        { provide: ToastrService, useValue: { success: vi.fn(), error: vi.fn() } },
+      ],
+    });
+    TestBed.overrideComponent(InvoiceReviewPageComponent, {
+      remove: { imports: [InvoicePaymentsComponent] },
+      add: { imports: [ReviewPaymentStub] },
+    });
+    const fixture = TestBed.createComponent(InvoiceReviewPageComponent);
+    fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain(expected);
   });
 });

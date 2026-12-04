@@ -68,7 +68,7 @@ export class InvoiceUploadPageComponent {
       next: (res) => {
         this.uploadMessage.set(`Uploaded successfully (${res.uploadStatus}).`);
         this.lastUploadDetail.set(
-          `ID ${res.invoiceId} · ${res.fileName} · ${res.mimeType} · ${res.size} bytes · ` +
+          `ID ${res.invoiceId} · ${res.fileName} · ${res.mimeType} · ${file.size} bytes · ` +
             `processing: ${res.processingStatus}` +
             (res.uploadedAt ? ` · ${res.uploadedAt}` : ''),
         );
